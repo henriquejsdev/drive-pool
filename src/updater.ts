@@ -142,7 +142,10 @@ export class Updater {
       if (!release) {
         setRaw(this.#db, "update_latest", "");
         setRaw(this.#db, "update_staged", "");
-        return { ...(await this.state()), error: "nenhum release publicado ainda" };
+        const hint = process.env.GITHUB_TOKEN
+          ? "nenhum release publicado ainda"
+          : "nenhum release visível (repositório privado precisa de GITHUB_TOKEN)";
+        return { ...(await this.state()), error: hint };
       }
       setRaw(this.#db, "update_latest", release.tag_name);
       setRaw(this.#db, "update_release_url", release.html_url);
