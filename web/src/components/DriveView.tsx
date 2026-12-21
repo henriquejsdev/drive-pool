@@ -2,9 +2,41 @@
 // folders are virtual (derived from file paths + explicit empty folders), so browsing is
 // pure client-side; renames and deletes hit the daemon
 import { useMemo, useState } from "react";
-import { type Account, type FileEntry, downloadUrl, formatBytes } from "../api.ts";
+import {
+  type Account,
+  type FileEntry,
+  downloadUrl,
+  formatBytes,
+  previewUrl,
+  thumbUrl,
+} from "../api.ts";
+import { canPreview, canThumb, fileType } from "../filetypes.ts";
 import { useLang, useT } from "../i18n.ts";
 import { Icon } from "./Icon.tsx";
+import { PreviewModal } from "./PreviewModal.tsx";
+
+/** Grid thumbnail: tries the daemon proxy and falls back to the type icon on 404/error. */
+function GridThumb({ file }: { file: FileEntry }) {
+  const type = fileType(file.path, file.mime);
+  const [failed, setFailed] = useState(false);
+  const tryThumb = canThumb(file.path, file.mime) && !failed;
+  return (
+    <span className="grid-thumb-wrap">
+      <span className={`grid-thumb-icon ${type.className}`}>
+        <Icon name={type.icon} size={34} />
+      </span>
+      {tryThumb && (
+        <img
+          className="grid-thumb"
+          src={thumbUrl(file.path, 256)}
+          alt=""
+          loading="lazy"
+          onError={() => setFailed(true)}
+        />
+      )}
+    </span>
+  );
+}
 
 interface Props {
   files: FileEntry[];
@@ -63,6 +95,7 @@ export function DriveView({
   const [filterAccount, setFilterAccount] = useState("all");
   const [menuFor, setMenuFor] = useState<string | null>(null);
   const [copiedPath, setCopiedPath] = useState<string | null>(null);
+  const [preview, setPreview] = useState<FileEntry | null>(null);
 
   const dateFmt = useMemo(
     () =>
@@ -149,6 +182,16 @@ export function DriveView({
       .map((f) => ({ kind: "file" as const, file: f }));
     return [...foldersRows, ...fileRows];
   }, [files, folders, prefix, query, mode, filterAccount, sort]);
+
+  const fileSiblings = useMemo(
+    () => rows.filter((r): r is { kind: "file"; file: FileEntry } => r.kind === "file").map((r) => r.file),
+    [rows],
+  );
+
+  const openPreview = (file: FileEntry) => {
+    setMenuFor(null);
+    setPreview(file);
+  };
 
   const toggleSort = (key: SortKey) =>
     setSort((s) => (s.key === key ? { key, dir: s.dir === 1 ? -1 : 1 } : { key, dir: 1 }));
@@ -335,14 +378,24 @@ export function DriveView({
                 );
               }
               const menuKey = `f:${row.file.path}`;
+              const type = fileType(row.file.path, row.file.mime);
+              const previewable = canPreview(row.file.path, row.file.mime);
+              const displayName =
+                query || mode === "recent" ? row.file.path : row.file.path.slice(prefix.length);
               return (
                 <tr key={menuKey} className="file-row">
                   <td className="cell-name" title={row.file.path}>
-                    <span className="file-icon">
-                      <Icon name="file" />
-                    </span>{" "}
-                    {query || mode === "recent" ? row.file.path : row.file.path.slice(prefix.length)}
-                    {row.file.version > 1 && <span className="badge">v{row.file.version}</span>}
+                    <button
+                      className="file-name-btn"
+                      onClick={() => openPreview(row.file)}
+                      title={t("preview")}
+                    >
+                      <span className={`file-icon ${type.className}`}>
+                        <Icon name={type.icon} />
+                      </span>
+                      <span className="file-name-text">{displayName}</span>
+                      {row.file.version > 1 && <span className="badge">v{row.file.version}</span>}
+                    </button>
                   </td>
                   <td>
                     <span className="chip">{row.file.account}</span>
@@ -351,6 +404,13 @@ export function DriveView({
                   <td className="muted">{formatBytes(row.file.size)}</td>
                   <td className="cell-actions">
                     {copiedPath === row.file.path && <span className="copied">✓</span>}
+                    <button
+                      className="icon-btn"
+                      title={t("preview")}
+                      onClick={() => openPreview(row.file)}
+                    >
+                      <Icon name="eye" />
+                    </button>
                     <a
                       className="icon-btn"
                       href={downloadUrl(row.file.path)}
@@ -371,6 +431,20 @@ export function DriveView({
                         <>
                           <div className="menu-backdrop" onClick={() => setMenuFor(null)} />
                           <div className="menu right">
+                            <button className="menu-item" onClick={() => openPreview(row.file)}>
+                              <Icon name="eye" /> {t("preview")}
+                            </button>
+                            {previewable && (
+                              <a
+                                className="menu-item"
+                                href={previewUrl(row.file.path)}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                onClick={() => setMenuFor(null)}
+                              >
+                                <Icon name="external" /> {t("openInBrowser")}
+                              </a>
+                            )}
                             <a className="menu-item" href={downloadUrl(row.file.path)} download>
                               <Icon name="download" /> {t("download")}
                             </a>
@@ -421,17 +495,39 @@ export function DriveView({
                 <span className="grid-meta">{t("filesCount", { n: row.info.count })}</span>
               </button>
             ) : (
-              <div key={`f:${row.file.path}`} className="grid-card">
-                <span className="grid-icon">
-                  <Icon name="file" size={28} />
-                </span>
-                <span className="grid-name" title={row.file.path}>
-                  {query || mode === "recent" ? row.file.path : row.file.path.slice(prefix.length)}
-                </span>
-                <span className="grid-meta">
-                  {formatBytes(row.file.size)} · {row.file.account}
-                </span>
+              <div key={`f:${row.file.path}`} className="grid-card file-card">
+                <button
+                  className="grid-open"
+                  onClick={() => openPreview(row.file)}
+                  title={t("preview")}
+                >
+                  <GridThumb file={row.file} />
+                  <span className="grid-name" title={row.file.path}>
+                    {query || mode === "recent" ? row.file.path : row.file.path.slice(prefix.length)}
+                  </span>
+                  <span className="grid-meta">
+                    {formatBytes(row.file.size)} · {row.file.account}
+                  </span>
+                </button>
                 <div className="grid-actions">
+                  <button
+                    className="icon-btn"
+                    title={t("preview")}
+                    onClick={() => openPreview(row.file)}
+                  >
+                    <Icon name="eye" />
+                  </button>
+                  {canPreview(row.file.path, row.file.mime) && (
+                    <a
+                      className="icon-btn"
+                      href={previewUrl(row.file.path)}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      title={t("openInBrowser")}
+                    >
+                      <Icon name="external" />
+                    </a>
+                  )}
                   <a className="icon-btn" href={downloadUrl(row.file.path)} download title={t("download")}>
                     <Icon name="download" />
                   </a>
@@ -450,6 +546,15 @@ export function DriveView({
             <span className="grid-name">{t("newFolder")}</span>
           </button>
         </div>
+      )}
+
+      {preview && (
+        <PreviewModal
+          file={preview}
+          siblings={fileSiblings}
+          onSelect={setPreview}
+          onClose={() => setPreview(null)}
+        />
       )}
     </section>
   );

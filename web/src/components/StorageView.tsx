@@ -8,6 +8,7 @@ import {
   formatBytes,
   listLargest,
 } from "../api.ts";
+import { fileType } from "../filetypes.ts";
 import { useT } from "../i18n.ts";
 import { Icon } from "./Icon.tsx";
 
@@ -223,8 +224,8 @@ export function StorageView({ accounts, onDisconnect, onRefresh, onConnect, onSy
                   <tr key={`${f.id}:${f.path}`} className="file-row">
                     <td className="muted rank-cell">{i + 1}</td>
                     <td className="cell-name" title={f.path}>
-                      <span className="file-icon">
-                        <Icon name="file" />
+                      <span className={`file-icon ${fileType(f.path, f.mime).className}`}>
+                        <Icon name={fileType(f.path, f.mime).icon} />
                       </span>{" "}
                       {f.path}
                       {f.version > 1 && <span className="badge">v{f.version}</span>}

@@ -5,6 +5,7 @@ import assert from "node:assert/strict";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { errorReason } from "../src/drive.ts";
 import { openDb } from "../src/db.ts";
 import {
   freePath,
@@ -113,5 +114,12 @@ assert.throws(() => normalizePath("/" + "x".repeat(300)), /segmento/);
 assert.equal(quotaBar(0, 100, 10), "░".repeat(10));
 assert.equal(quotaBar(50, 100, 10), "█".repeat(5) + "░".repeat(5));
 assert.equal(quotaBar(0, 0, 4), "░".repeat(4));
+
+// Drive error parsing (retry logic keys off this reason)
+assert.equal(
+  errorReason('{"error":{"errors":[{"reason":"userRateLimitExceeded"}],"code":403}}'),
+  "userRateLimitExceeded",
+);
+assert.equal(errorReason("not json"), null);
 
 console.log("smoke ok");

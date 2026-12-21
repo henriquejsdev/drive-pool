@@ -47,6 +47,10 @@ copy .env.example .env
      em "Testando", o Google expira o refresh token de todas as contas em 7 dias e o pool
      morre sem aviso. App não verificado mostra um aviso no login ("Acessar … (não
      seguro)") — esperado para uso pessoal.
+   - **Conta Google Workspace**: use público **Interno** em vez de Externo — não mostra
+     aviso de app não verificado e não expira token em 7 dias.
+   - Limites de API, OAuth, avisos do Google e como evitar bloqueio de conta:
+     [GOOGLE-API.md](GOOGLE-API.md).
 4. **Clientes → Criar cliente** → tipo **App para computador** (Desktop app).
    Copie o `client_id` e o `client_secret`.
 
@@ -119,7 +123,11 @@ Na UI: **Armazenamento → sincronizar**.
 
 - **Meu Drive** — namespace unificado, pastas virtuais (inclusive vazias), busca, upload
   por drag-drop com fila e progresso, download, renomear/mover, criar/renomear/apagar
-  pasta e mover arquivo para a lixeira. Cada arquivo mostra a conta que o serve.
+  pasta e mover arquivo para a lixeira. Cada arquivo mostra a conta que o serve, um
+  **ícone colorido por tipo** (imagem, vídeo, áudio, PDF, doc, planilha, slides, zip,
+  código, texto, executável) e, na visão de **grade**, uma **miniatura** (buscada pelo
+  daemon e cacheada; se o Drive não tiver miniatura, cai no ícone do tipo). Clicar no
+  nome (ou no cartão/ícone de olho) abre o **preview** — veja 5.2.
 - **Recentes** — todos os arquivos ordenados por data.
 - **Armazenamento** — quota somada, cartão por conta conectada (usada/limite, arquivos
   indexados, desconectar, sincronizar) e **Maiores arquivos**: tabela ranqueada com
@@ -151,6 +159,31 @@ medidor de armazenamento somado das contas.
    permanente + linha removida).
 3. Um upload novo por cima de um arquivo existente cria uma versão; a versão anterior
    aparece na lixeira com origem `version` e pode ser restaurada.
+
+### 5.2 Preview, miniaturas e abrir no navegador
+
+O preview abre num modal sobre a lista (botão de olho, clique no nome ou no cartão da
+grade) e funciona como o do Google Drive:
+
+| tipo | o que o modal oferece |
+|---|---|
+| imagem (png, jpg, gif, webp, bmp, avif, svg…) | zoom pela roda do mouse ou botões, duplo clique alterna 100%/200%, arrastar para mover quando ampliado, girar 90°, redefinir; atalhos `+` `-` `0` `R` |
+| vídeo (mp4, webm, mov, mkv…) | player nativo com controles e seek — o daemon repassa `Range` ao Drive (`206`), então não baixa tudo de novo a cada avanço |
+| áudio (mp3, wav, ogg, flac, m4a…) | player nativo |
+| PDF | visualizador embutido do navegador (iframe) |
+| texto / código / csv / json / md / html | primeiros 512 KB exibidos como texto puro (HTML nunca renderiza como página) |
+| outros (zip, executável, docx…) | aviso de "sem prévia" com botão de baixar |
+
+No cabeçalho do modal: **abrir no navegador** (abre `/files/preview` numa aba, com o tipo
+seguro correto), **baixar** (anexo) e **fechar**. Setas ← → percorrem os arquivos da pasta
+atual; `Esc` fecha. No menu de ações (lista) e nos cartões (grade) também há "abrir no
+navegador" para os tipos com preview.
+
+Endpoints novos: `GET /files/preview?path=…` (inline só para imagem/vídeo/áudio/PDF/texto;
+texto sempre como `text/plain` e sandbox; nunca HTML/SVG como documento) e
+`GET /files/thumb?path=…&size=256` (proxy da miniatura do Drive, cache em memória de 1 h,
+cache negativo de 5 min). `GET /files/download?path=…` continua sempre como anexo e agora
+também aceita `Range` (`206`/`416`).
 
 ## 6. Usando a CLI
 
@@ -262,6 +295,8 @@ no navegador (ou um DNS rebinding) tente falar com ele. Camadas aplicadas em
 | guard de `Origin`/`Sec-Fetch-Site` | métodos não-GET com origem cruzada recebem `403`; formulários e fetch de outros sites não conseguem disparar mutações |
 | CSP e headers | `Content-Security-Policy` restrita (`default-src 'self'`, sem scripts externos, `frame-ancestors 'none'`), `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: no-referrer`, `Cross-Origin-Opener/Resource-Policy: same-origin`, `Permissions-Policy` sem câmera/mic/localização |
 | download forçado | `/files/download` responde sempre com `Content-Disposition: attachment` e `Content-Security-Policy: sandbox` — um HTML/JS hospedado no Drive não executa no contexto do daemon |
+| preview inline controlado | `/files/preview` só serve tipos seguros: imagem/vídeo/áudio/PDF e texto/código/HTML como `text/plain; charset=utf-8` com `CSP: sandbox` (SVG também sandbox); tipos desconhecidos recebem `415`; PDF vai sem sandbox só porque o viewer do Chrome recusa carregar sob ele. `Range` é repassado ao Drive (206/416) |
+| miniaturas | `/files/thumb` busca o `thumbnailLink` no Drive com o token da conta (nunca expõe token ao browser), valida tamanho 48–1024, cacheia em memória (1 h / 5 min negativo) e devolve `404` quando não há miniatura |
 | erros sem vazamento | handler global devolve `500 genérico` ao cliente e loga o detalhe só no console do daemon |
 | caminhos validados | `normalizePath` rejeita `..`, NUL/controle, segmentos > 255 bytes e caminho > 4096; `encodeURIComponent` em ids da Drive API |
 | LIKE escapado | buscas e `affinity` usam `ESCAPE '\'` — `%` e `_` digitados não viram curinga |
@@ -294,6 +329,9 @@ Vulnerabilidades: veja [SECURITY.md](../SECURITY.md).
 | upload falha com `507` | nenhuma conta tem espaço + reserva | desconecte/adicione contas ou reduza a reserva |
 | `403` vindo do daemon | `Host`/`Origin` fora da allowlist local | acesse por `http://127.0.0.1:7331` (não por IP da LAN ou proxy) |
 | `502` ao excluir/restaurar | Google recusou a chamada (token sem escopo ou arquivo já sumiu) | use `--force`/confirmação para agir só no índice |
+| `429` / `403 userRateLimitExceeded` persistente | pico de chamadas na conta ou limite do projeto | o daemon já retenta com backoff; aguarde e evite sync completo em loop — veja [GOOGLE-API.md](GOOGLE-API.md) |
+| preview de vídeo não dá seek / trava | arquivo grande ou codec não suportado pelo navegador | o player usa `Range`; se o codec não tocar, use "abrir no navegador" ou baixar |
+| miniatura não aparece | Drive não gerou miniatura para o arquivo | esperado: o cartão mostra o ícone do tipo |
 
 ## 11. Desenvolvimento
 
@@ -309,4 +347,8 @@ npx tsx scripts/update-smoke.ts # testes do updater (tarball local)
 O smoke cobre: `quotaBar`, `normalizePath` (incluindo rejeição de controle e segmento
 longo), `escapeLike`, cifra do vault, versões do índice, lixeira (`markDeleted` com
 origem, `listTrash`, `trashStats`, `restoreRow`, `purgeRow`), `renameFile`/`freePath`
-(colisão vira `(2)`) e ordenação de `listLargest`.
+(colisão vira `(2)`), ordenação de `listLargest` e o parser de erro da Drive API
+(`errorReason`).
+
+Limites, OAuth e boas práticas contra bloqueio/throttle do Google:
+[GOOGLE-API.md](GOOGLE-API.md).

@@ -28,7 +28,25 @@ export type IconName =
   | "palette"
   | "check"
   | "flame"
-  | "info";
+  | "info"
+  | "image"
+  | "video"
+  | "audio"
+  | "pdf"
+  | "doc"
+  | "sheet"
+  | "slides"
+  | "archive"
+  | "code"
+  | "text"
+  | "exe"
+  | "eye"
+  | "zoom-in"
+  | "zoom-out"
+  | "rotate"
+  | "external"
+  | "play"
+  | "chevron-left";
 
 const PATHS: Record<IconName, ReactNode> = {
   plus: <path d="M12 5v14M5 12h14" />,
@@ -162,6 +180,106 @@ const PATHS: Record<IconName, ReactNode> = {
       <path d="M12 11v5.5M12 7.7h.01" />
     </>
   ),
+  image: (
+    <>
+      <rect x="3.5" y="4.5" width="17" height="15" rx="2" />
+      <circle cx="9" cy="10" r="1.6" />
+      <path d="m4 17 5-4.5 4 3.5 3-2.5 4 3.5" />
+    </>
+  ),
+  video: (
+    <>
+      <rect x="3" y="6" width="12.5" height="12" rx="2" />
+      <path d="m15.5 10.5 5.5-3v9l-5.5-3" />
+    </>
+  ),
+  audio: (
+    <>
+      <path d="M9 17V6l10-2v11" />
+      <circle cx="6.8" cy="17.2" r="2.2" />
+      <circle cx="16.8" cy="15.2" r="2.2" />
+    </>
+  ),
+  pdf: (
+    <>
+      <path d="M6 3h7l5 5v13a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1Z" />
+      <path d="M13 3v5h5" />
+      <path d="M8.5 17.5c1.6-.4 3-3 2.2-4.3-.8-1.3-1.7 1.6-.6 3.4.8 1.4 2.2 1.6 3.4.9M14 15h2.2" />
+    </>
+  ),
+  doc: (
+    <>
+      <path d="M6 3h7l5 5v13a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1Z" />
+      <path d="M13 3v5h5" />
+      <path d="M8.5 12.5h7M8.5 16h7M8.5 19h4" />
+    </>
+  ),
+  sheet: (
+    <>
+      <path d="M6 3h7l5 5v13a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1Z" />
+      <path d="M13 3v5h5" />
+      <path d="M8.5 12h7v7h-7zM8.5 15.5h7M12 12v7" />
+    </>
+  ),
+  slides: (
+    <>
+      <rect x="3.5" y="4.5" width="17" height="12" rx="2" />
+      <path d="M12 16.5V21M8.5 21h7" />
+      <path d="m10.5 8 4 2.5-4 2.5v-5Z" />
+    </>
+  ),
+  archive: (
+    <>
+      <rect x="3.5" y="4" width="17" height="5" rx="1.5" />
+      <path d="M5 9v10a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V9" />
+      <path d="M10 13h4M10 16.5h4" />
+    </>
+  ),
+  code: <path d="m8 8-4 4 4 4M16 8l4 4-4 4M13.5 6l-3 12" />,
+  text: (
+    <>
+      <path d="M5 6h14M5 10h14M5 14h10M5 18h7" />
+    </>
+  ),
+  exe: (
+    <>
+      <rect x="3.5" y="4.5" width="17" height="15" rx="2" />
+      <path d="m7.5 9.5 3 2.5-3 2.5M12.5 15h4" />
+    </>
+  ),
+  eye: (
+    <>
+      <path d="M2.5 12s3.5-6.5 9.5-6.5S21.5 12 21.5 12s-3.5 6.5-9.5 6.5S2.5 12 2.5 12Z" />
+      <circle cx="12" cy="12" r="2.8" />
+    </>
+  ),
+  "zoom-in": (
+    <>
+      <circle cx="11" cy="11" r="6.5" />
+      <path d="m20 20-3.8-3.8M8.5 11h5M11 8.5v5" />
+    </>
+  ),
+  "zoom-out": (
+    <>
+      <circle cx="11" cy="11" r="6.5" />
+      <path d="m20 20-3.8-3.8M8.5 11h5" />
+    </>
+  ),
+  rotate: (
+    <>
+      <path d="M20 5v5h-5" />
+      <path d="M18.5 10a7.5 7.5 0 1 0 1.8 7.8" />
+    </>
+  ),
+  external: (
+    <>
+      <path d="M14 4h6v6" />
+      <path d="M20 4 11 13" />
+      <path d="M18 14v4a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4" />
+    </>
+  ),
+  play: <path d="M8 5.5v13l11-6.5-11-6.5Z" />,
+  "chevron-left": <path d="m15 5-7 7 7 7" />,
 };
 
 export function Icon({ name, size = 16 }: { name: IconName; size?: number }) {

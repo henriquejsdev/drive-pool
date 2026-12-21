@@ -4,6 +4,7 @@
 //  children, so any folder change forces a full rescan of that account.*
 import { listAccounts } from "./accounts.ts";
 import type { AccountRow, Db, FileRow } from "./db.ts";
+import { driveFetch } from "./drive.ts";
 import { PoolError } from "./errors.ts";
 import { freePath, insertFile, nextVersion } from "./library.ts";
 import type { OAuthManager } from "./oauth.ts";
@@ -89,7 +90,9 @@ export class SyncEngine {
   }
 
   async #getJson<T>(token: string, url: string): Promise<T> {
-    const res = await fetch(url, { headers: { authorization: `Bearer ${token}` } });
+    // driveFetch paces and backs off on 429/5xx/rate-limit 403, so a big scan never
+    // hammers one account into a throttle
+    const res = await driveFetch(token, url, { headers: { authorization: `Bearer ${token}` } });
     if (!res.ok) throw new PoolError(res.status, `Drive: ${res.status} ${await res.text()}`);
     return (await res.json()) as T;
   }
@@ -223,7 +226,7 @@ export class SyncEngine {
         fields:
           "nextPageToken, newStartPageToken, changes(fileId, removed, file(id,name,mimeType,parents,size,modifiedTime,trashed))",
       });
-      const res = await fetch(`${API}/changes?${params}`, {
+      const res = await driveFetch(token, `${API}/changes?${params}`, {
         headers: { authorization: `Bearer ${token}` },
       });
       if (res.status === 410) return this.#fullScan(account, token); // cursor expired
@@ -309,7 +312,8 @@ export class SyncEngine {
       seen.add(parentId);
       let parent = cache.get(parentId);
       if (parent === undefined) {
-        const res = await fetch(
+        const res = await driveFetch(
+          token,
           `${API}/files/${encodeURIComponent(parentId)}?fields=id,name,parents,mimeType&supportsAllDrives=true`,
           { headers: { authorization: `Bearer ${token}` } },
         );

@@ -12,6 +12,7 @@ import {
   purgeTrash,
   restoreTrash,
 } from "../api.ts";
+import { fileType } from "../filetypes.ts";
 import { useLang, useT } from "../i18n.ts";
 import { Icon } from "./Icon.tsx";
 
@@ -214,8 +215,8 @@ export function TrashView({ accounts, onChanged }: Props) {
             {rows.map((entry) => (
               <tr key={entry.id} className="file-row">
                 <td className="cell-name" title={entry.path}>
-                  <span className="file-icon">
-                    <Icon name="trash" />
+                  <span className={`file-icon ${fileType(entry.path, entry.mime).className}`}>
+                    <Icon name={fileType(entry.path, entry.mime).icon} />
                   </span>{" "}
                   {entry.path}
                   {entry.version > 1 && <span className="badge">v{entry.version}</span>}

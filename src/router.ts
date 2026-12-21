@@ -23,8 +23,10 @@ export class PlacementEngine {
     this.#quota = quota;
   }
 
-  async pick(size: number, virtualPath = "/"): Promise<Placement> {
-    const accounts = listAccounts(this.#db).filter((a) => a.status === "active");
+  async pick(size: number, virtualPath = "/", exclude?: ReadonlySet<number>): Promise<Placement> {
+    const accounts = listAccounts(this.#db).filter(
+      (a) => a.status === "active" && !exclude?.has(a.id),
+    );
     if (accounts.length === 0) {
       throw new PoolError(412, "nenhuma conta conectada: rode `npm run cli -- connect`");
     }

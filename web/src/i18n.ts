@@ -222,6 +222,32 @@ const STRINGS = {
     en: "these preferences stay in this browser only.",
   },
   px: { pt: "{n} px", en: "{n} px" },
+
+  // preview / thumbnails
+  preview: { pt: "visualizar", en: "preview" },
+  openInBrowser: { pt: "abrir no navegador", en: "open in browser" },
+  zoomIn: { pt: "ampliar", en: "zoom in" },
+  zoomOut: { pt: "reduzir", en: "zoom out" },
+  rotate: { pt: "girar", en: "rotate" },
+  resetView: { pt: "redefinir zoom", en: "reset zoom" },
+  previous: { pt: "anterior", en: "previous" },
+  next: { pt: "próximo", en: "next" },
+  close: { pt: "fechar", en: "close" },
+  previewUnsupported: {
+    pt: "sem prévia para este tipo de arquivo — baixe para abrir",
+    en: "no preview for this file type — download to open it",
+  },
+  previewError: { pt: "não consegui carregar a prévia", en: "could not load the preview" },
+  previewLoading: { pt: "carregando prévia…", en: "loading preview…" },
+  previewTruncated: {
+    pt: "prévia parcial — arquivo grande; baixe para ver tudo",
+    en: "partial preview — large file; download to see it all",
+  },
+  previewPosition: { pt: "{i} de {n}", en: "{i} of {n}" },
+  previewZoomHint: {
+    pt: "arraste para mover · roda do mouse ou +/− para zoom · duplo clique alterna",
+    en: "drag to pan · wheel or +/− to zoom · double-click toggles",
+  },
 } satisfies Record<string, Record<Lang, string>>;
 
 export type StringKey = keyof typeof STRINGS;

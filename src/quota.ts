@@ -40,8 +40,10 @@ export class QuotaOracle {
       updateQuota(this.#db, account.id, q.limit, q.usage);
       return { ...account, quota_limit: q.limit, quota_used: q.usage, quota_updated_at: Date.now() };
     } catch (err) {
-      // granular consent lets a user uncheck Drive: the token is alive but useless here
-      if (err instanceof DriveError && (err.status === 401 || err.status === 403)) {
+      // granular consent lets a user uncheck Drive: the token is alive but useless here.
+      // Rate-limit 403s are transient and must not flip the account to "reauth".
+      const rateLimited = err instanceof DriveError && /rateLimit|dailyLimit/i.test(err.reason ?? "");
+      if (err instanceof DriveError && (err.status === 401 || (err.status === 403 && !rateLimited))) {
         setAccountStatus(this.#db, account.id, "reauth");
         throw new PoolError(
           401,

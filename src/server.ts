@@ -16,12 +16,14 @@ import {
   DriveError,
   createEmptyFile,
   deletePermanently,
+  fetchThumbnail,
   openDownload,
   revokeToken,
   setTrashed,
   trashFile,
   uploadResumable,
 } from "./drive.ts";
+import type { AccountRow, FileRow } from "./db.ts";
 import { PoolError } from "./errors.ts";
 import {
   createFolder,
@@ -84,7 +86,8 @@ const allowedOrigins = new Set([
 ]);
 
 const CSP =
-  "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; " +
+  "default-src 'self'; img-src 'self' data:; media-src 'self'; frame-src 'self'; " +
+  "style-src 'self' 'unsafe-inline'; " +
   "script-src 'self'; connect-src 'self'; font-src 'self'; object-src 'none'; " +
   "base-uri 'none'; frame-ancestors 'none'; form-action 'self'";
 
@@ -132,7 +135,8 @@ app.setErrorHandler((err, _req, reply) => {
     status = err.status;
     message = err.message;
   } else if (err instanceof DriveError) {
-    status = err.status === 404 ? 404 : err.status === 401 || err.status === 403 ? 401 : 502;
+    const rateLimited = /rateLimit|dailyLimit/i.test(err.reason ?? "");
+    status = err.status === 404 ? 404 : rateLimited ? 429 : err.status === 401 || err.status === 403 ? 401 : 502;
     message = err.message.slice(0, 300);
   } else {
     const code = (err as { statusCode?: number }).statusCode;
@@ -384,19 +388,58 @@ app.put("/files", async (req, reply) => {
       await fh.close();
     }
 
-    const target = await placement.pick(size, virtualPath);
-    const token = await oauth.accessTokenFor(target.account);
-
-    const driveId =
-      size === 0
-        ? (await createEmptyFile(token, name, mime)).id
-        : (await uploadResumable(token, { filePath: tmp, name, mime, size })).id;
+    const tried = new Set<number>();
+    let placed: { account: AccountRow; token: string; driveId: string } | null = null;
+    let quotaRefusal: DriveError | null = null;
+    // the local quota cache can be stale (Gmail/Photos grow, or Google disagrees): if Drive
+    // answers storageQuotaExceeded, refresh that account and let placement pick the next one
+    for (let attempt = 0; attempt < 8 && !placed; attempt++) {
+      let target;
+      try {
+        target = await placement.pick(size, virtualPath, tried);
+      } catch (err) {
+        if (quotaRefusal) {
+          throw new PoolError(
+            507,
+            `o Google recusou por falta de espaço: ${quotaRefusal.message.slice(0, 200)}`,
+          );
+        }
+        throw err;
+      }
+      tried.add(target.account.id);
+      const token = await oauth.accessTokenFor(target.account);
+      try {
+        const driveId =
+          size === 0
+            ? (await createEmptyFile(token, name, mime)).id
+            : (await uploadResumable(token, { filePath: tmp, name, mime, size })).id;
+        placed = { account: target.account, token, driveId };
+      } catch (err) {
+        const hardQuota =
+          err instanceof DriveError &&
+          (err.reason === "storageQuotaExceeded" ||
+            err.reason === "teamDriveFileLimitExceeded" ||
+            /storageQuotaExceeded/.test(err.message));
+        if (!hardQuota) throw err;
+        quotaRefusal = err;
+        try {
+          await quota.refresh(target.account, true);
+        } catch {
+          // quota oracle may also be rate-limited; the exclusion set still moves us on
+        }
+      }
+    }
+    if (!placed) {
+      throw new PoolError(507, "nenhuma conta com espaço aceitou o upload");
+    }
+    const targetAccount = placed.account;
+    const driveId = placed.driveId;
 
     const previous = latestFile(db, virtualPath);
     const version = nextVersion(db, virtualPath);
     const row = insertFile(db, {
       virtualPath,
-      accountId: target.account.id,
+      accountId: targetAccount.id,
       driveFileId: driveId,
       size,
       sha256: hash.digest("hex"),
@@ -412,12 +455,12 @@ app.put("/files", async (req, reply) => {
         // the index already points at the new version; a failed trash is logged by Drive only
       }
     }
-    quota.credit(target.account.id, size);
-    logOp(db, "put", { virtualPath, size }, { account: target.account.email, driveId, version });
+    quota.credit(targetAccount.id, size);
+    logOp(db, "put", { virtualPath, size }, { account: targetAccount.email, driveId, version });
     reply.status(201);
     return {
       virtualPath,
-      account: target.account.email,
+      account: targetAccount.email,
       driveFileId: driveId,
       size,
       sha256: row.sha256,
@@ -437,30 +480,172 @@ app.post("/files/move", async (req) => {
   return { from, to: row.virtual_path, version: row.version };
 });
 
-app.get("/files/download", async (req, reply) => {
-  const q = req.query as Record<string, string>;
-  const virtualPath = normalizePath(q.path ?? "");
-  const row = latestFile(db, virtualPath);
-  if (!row) throw new PoolError(404, `não existe no pool: ${virtualPath}`);
-  const account = getAccount(db, row.account_id);
-  if (!account) throw new PoolError(410, "conta do arquivo foi removida do pool");
+// ---------- streaming (download / inline preview) ----------
+
+const EXT_MIME: Record<string, string> = {
+  pdf: "application/pdf",
+  png: "image/png",
+  jpg: "image/jpeg",
+  jpeg: "image/jpeg",
+  gif: "image/gif",
+  webp: "image/webp",
+  bmp: "image/bmp",
+  avif: "image/avif",
+  svg: "image/svg+xml",
+  ico: "image/x-icon",
+  mp4: "video/mp4",
+  m4v: "video/mp4",
+  webm: "video/webm",
+  ogv: "video/ogg",
+  mov: "video/quicktime",
+  mkv: "video/x-matroska",
+  mp3: "audio/mpeg",
+  m4a: "audio/mp4",
+  wav: "audio/wav",
+  ogg: "audio/ogg",
+  oga: "audio/ogg",
+  opus: "audio/ogg",
+  flac: "audio/flac",
+  aac: "audio/aac",
+  txt: "text/plain",
+  md: "text/plain",
+  log: "text/plain",
+  csv: "text/plain",
+  json: "text/plain",
+  xml: "text/plain",
+  js: "text/plain",
+  ts: "text/plain",
+  tsx: "text/plain",
+  jsx: "text/plain",
+  css: "text/plain",
+  html: "text/plain",
+  htm: "text/plain",
+  yml: "text/plain",
+  yaml: "text/plain",
+  ini: "text/plain",
+  toml: "text/plain",
+  sql: "text/plain",
+  py: "text/plain",
+  rs: "text/plain",
+  go: "text/plain",
+  c: "text/plain",
+  cpp: "text/plain",
+  h: "text/plain",
+  sh: "text/plain",
+  luau: "text/plain",
+  lua: "text/plain",
+};
+
+/**
+ * Content-Type to use for inline preview, or null when the file must stay a download.
+ * Text-ish types are always served as text/plain so an uploaded HTML/JS file renders as
+ * source, never as a document on the daemon origin.
+ */
+function previewMimeFor(virtualPath: string, mime: string | null): string | null {
+  const lower = (mime ?? "").toLowerCase();
+  const ext = virtualPath.includes(".")
+    ? virtualPath.slice(virtualPath.lastIndexOf(".") + 1).toLowerCase()
+    : "";
+  if (ext === "svg" || lower === "image/svg+xml") return "image/svg+xml";
+  if (
+    lower.startsWith("text/") ||
+    lower === "application/json" ||
+    lower === "application/xml" ||
+    lower === "application/javascript"
+  ) {
+    return "text/plain; charset=utf-8";
+  }
+  if (lower === "application/pdf") return "application/pdf";
+  if (lower.startsWith("image/") || lower.startsWith("video/") || lower.startsWith("audio/")) {
+    return lower;
+  }
+  return EXT_MIME[ext] ?? null;
+}
+
+function parseRange(
+  header: string | undefined,
+  size: number,
+): { start: number; end: number } | "invalid" | null {
+  if (!header) return null;
+  const m = /^bytes=(\d*)-(\d*)$/.exec(header.trim());
+  if (!m || (m[1] === "" && m[2] === "")) return "invalid";
+  let start: number;
+  let end: number;
+  if (m[1] === "") {
+    const suffix = Number(m[2]);
+    if (!Number.isFinite(suffix) || suffix <= 0 || size <= 0) return "invalid";
+    start = Math.max(0, size - suffix);
+    end = size - 1;
+  } else {
+    start = Number(m[1]);
+    end = m[2] === "" ? size - 1 : Number(m[2]);
+  }
+  if (!Number.isFinite(start) || !Number.isFinite(end) || start > end || start >= size) {
+    return "invalid";
+  }
+  return { start, end: Math.min(end, size - 1) };
+}
+
+async function serveStream(
+  req: { method?: string; headers: Record<string, string | string[] | undefined> },
+  reply: import("fastify").FastifyReply,
+  row: FileRow,
+  account: AccountRow,
+  opts: { inline: boolean; previewMime?: string },
+): Promise<void> {
+  const size = Number(row.size) || 0;
+  const rawRange = typeof req.headers.range === "string" ? req.headers.range : undefined;
+  const range = parseRange(rawRange, size);
+  if (range === "invalid") {
+    reply.code(416).header("content-range", `bytes */${size}`);
+    reply.send({ error: { message: "range inválido" } });
+    return;
+  }
   const token = await oauth.accessTokenFor(account);
-  const { stream, mime } = await openDownload(token, row.drive_file_id);
-  const fileName = basenameOf(virtualPath) || "arquivo";
+  const dl = await openDownload(
+    token,
+    row.drive_file_id,
+    range ? `bytes=${range.start}-${range.end}` : undefined,
+  );
+  const partial = dl.status === 206;
+  const fileName = basenameOf(row.virtual_path) || "arquivo";
+  const contentType = opts.inline
+    ? (opts.previewMime ?? "application/octet-stream")
+    : (row.mime || dl.mime || "application/octet-stream");
+
+  const headers: Record<string, string> = {
+    "content-type": contentType,
+    "content-disposition": `${opts.inline ? "inline" : "attachment"}; filename*=UTF-8''${encodeURIComponent(fileName)}`,
+    "x-content-type-options": "nosniff",
+    "accept-ranges": "bytes",
+    "cache-control": opts.inline ? "private, max-age=0, must-revalidate" : "no-store",
+    "x-pool-account": account.email.replace(/[^\x20-\x7e]/g, "?"),
+  };
+  // PDF gets no sandbox header (Chrome's built-in viewer refuses to load under it);
+  // everything else inline is sandboxed so nothing can script the daemon origin.
+  if (contentType !== "application/pdf") {
+    headers["content-security-policy"] = "sandbox";
+  }
+
+  let contentLength: number | null = null;
+  if (partial) {
+    contentLength = dl.contentLength ?? (range ? range.end - range.start + 1 : null);
+    if (dl.contentRange) headers["content-range"] = dl.contentRange;
+    else if (range) headers["content-range"] = `bytes ${range.start}-${range.end}/${size}`;
+  } else if (size > 0) {
+    contentLength = size;
+  }
+  if (contentLength !== null) headers["content-length"] = String(contentLength);
 
   reply.hijack();
-  reply.raw.writeHead(200, {
-    // always a download: an uploaded/synced HTML file must never render on the daemon origin
-    "content-type": mime ?? row.mime ?? "application/octet-stream",
-    "content-disposition": `attachment; filename*=UTF-8''${encodeURIComponent(fileName)}`,
-    "content-security-policy": "sandbox",
-    "x-content-type-options": "nosniff",
-    "cache-control": "no-store",
-    ...(row.size > 0 ? { "content-length": String(row.size) } : {}),
-    "x-pool-account": account.email.replace(/[^\x20-\x7e]/g, "?"),
-  });
+  reply.raw.writeHead(partial ? 206 : 200, headers);
 
-  const reader = stream.getReader();
+  const reader = dl.stream.getReader();
+  if (req.method === "HEAD") {
+    void reader.cancel().catch(() => undefined);
+    reply.raw.end();
+    return;
+  }
   let clientGone = false;
   const onClose = () => {
     clientGone = true;
@@ -482,6 +667,84 @@ app.get("/files/download", async (req, reply) => {
     void reader.cancel().catch(() => undefined);
     if (!reply.raw.writableEnded) reply.raw.end();
   }
+}
+
+app.get("/files/download", async (req, reply) => {
+  const q = req.query as Record<string, string>;
+  const virtualPath = normalizePath(q.path ?? "");
+  const row = latestFile(db, virtualPath);
+  if (!row) throw new PoolError(404, `não existe no pool: ${virtualPath}`);
+  const account = getAccount(db, row.account_id);
+  if (!account) throw new PoolError(410, "conta do arquivo foi removida do pool");
+  await serveStream(req, reply, row, account, { inline: false });
+});
+
+app.get("/files/preview", async (req, reply) => {
+  const q = req.query as Record<string, string>;
+  const virtualPath = normalizePath(q.path ?? "");
+  const row = latestFile(db, virtualPath);
+  if (!row) throw new PoolError(404, `não existe no pool: ${virtualPath}`);
+  const account = getAccount(db, row.account_id);
+  if (!account) throw new PoolError(410, "conta do arquivo foi removida do pool");
+  const previewMime = previewMimeFor(row.virtual_path, row.mime);
+  if (!previewMime) {
+    throw new PoolError(415, "este tipo de arquivo não tem preview inline; use o download");
+  }
+  await serveStream(req, reply, row, account, { inline: true, previewMime });
+});
+
+// ---------- thumbnails ----------
+
+const thumbCache = new Map<string, { at: number; data: Uint8Array | null; mime: string }>();
+const THUMB_TTL_MS = 60 * 60_000;
+const THUMB_NEG_TTL_MS = 5 * 60_000;
+const THUMB_MAX = 600;
+
+function rememberThumb(key: string, data: Uint8Array | null, mime: string): void {
+  thumbCache.delete(key);
+  if (thumbCache.size >= THUMB_MAX) {
+    const oldest = thumbCache.keys().next().value;
+    if (oldest !== undefined) thumbCache.delete(oldest);
+  }
+  thumbCache.set(key, { at: Date.now(), data, mime });
+}
+
+app.get("/files/thumb", async (req, reply) => {
+  const q = req.query as Record<string, string>;
+  const virtualPath = normalizePath(q.path ?? "");
+  const rawSize = Number(q.size ?? 256);
+  const size = Number.isFinite(rawSize) ? Math.min(1024, Math.max(48, Math.trunc(rawSize))) : 256;
+  const row = latestFile(db, virtualPath);
+  if (!row) throw new PoolError(404, `não existe no pool: ${virtualPath}`);
+
+  const key = `${row.account_id}:${row.drive_file_id}:${size}`;
+  const hit = thumbCache.get(key);
+  if (hit && Date.now() - hit.at < (hit.data ? THUMB_TTL_MS : THUMB_NEG_TTL_MS)) {
+    if (!hit.data) {
+      reply.code(404);
+      return { error: { message: "sem miniatura" } };
+    }
+    reply.header("content-type", hit.mime).header("cache-control", "private, max-age=1800");
+    return reply.send(Buffer.from(hit.data));
+  }
+
+  const account = getAccount(db, row.account_id);
+  if (!account) throw new PoolError(410, "conta do arquivo foi removida do pool");
+  let result = null;
+  try {
+    result = await fetchThumbnail(await oauth.accessTokenFor(account), row.drive_file_id, size);
+  } catch (err) {
+    // a thumbnail is a nicety: a Drive hiccup should show the type icon, not a 500
+    req.log.warn({ err }, "thumb falhou");
+  }
+  if (!result) {
+    rememberThumb(key, null, "");
+    reply.code(404);
+    return { error: { message: "sem miniatura" } };
+  }
+  rememberThumb(key, result.data, result.mime);
+  reply.header("content-type", result.mime).header("cache-control", "private, max-age=1800");
+  return reply.send(Buffer.from(result.data));
 });
 
 app.delete("/files", async (req) => {

@@ -244,6 +244,14 @@ export function downloadUrl(path: string): string {
   return `/files/download?path=${encodeURIComponent(path)}`;
 }
 
+export function previewUrl(path: string): string {
+  return `/files/preview?path=${encodeURIComponent(path)}`;
+}
+
+export function thumbUrl(path: string, size = 256): string {
+  return `/files/thumb?path=${encodeURIComponent(path)}&size=${size}`;
+}
+
 export function formatBytes(n: number): string {
   if (!Number.isFinite(n) || n < 0) return "?";
   const units = ["B", "KB", "MB", "GB", "TB"];
