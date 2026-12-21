@@ -199,6 +199,34 @@ mark {
   padding: 4px 0 12px;
 }
 
+/* ---------- connect help ---------- */
+.connect-modal {
+  width: min(560px, 100%);
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow);
+  padding: 20px 22px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.connect-modal h3 {
+  margin: 0;
+  font-size: 16px;
+}
+
+.connect-modal p {
+  margin: 0;
+  line-height: 1.55;
+}
+
+.connect-actions {
+  justify-content: flex-end;
+  margin-top: 6px;
+}
+
 /* ---------- duplicate groups ---------- */
 .dup-group {
   display: flex;

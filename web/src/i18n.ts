@@ -18,6 +18,17 @@ const STRINGS = {
   searchClear: { pt: "limpar busca", en: "clear search" },
   searchShortcut: { pt: "atalho: / ou Ctrl+K", en: "shortcut: / or Ctrl+K" },
   connectAccount: { pt: "conectar conta", en: "connect account" },
+  connectHelpTitle: { pt: "conectar conta do Google", en: "connect a Google account" },
+  connectHelpBody: {
+    pt: "vai abrir a tela do Google. é normal ela avisar que o app não foi verificado: o drive-pool usa o escopo restrito do Drive e todo app externo sem verificação oficial mostra esse aviso. clique em Avançado → Acessar drive-pool (não seguro) e marque a caixa do Google Drive.",
+    en: "this opens Google's consent screen. it's normal for it to warn the app is unverified: drive-pool uses the restricted Drive scope and every unverified external app shows that warning. click Advanced → Go to drive-pool (unsafe) and tick the Google Drive box.",
+  },
+  connectHelpWhy: {
+    pt: "por que não dá para fazer sumir: remover o aviso exigiria a verificação do Google (domínio, política de privacidade, vídeo e avaliação de segurança CASA, paga) ou uma conta Workspace com público interno. ele aparece uma vez por conta e não volta depois que você autoriza.",
+    en: "why it can't be silenced: removing it would require Google verification (domain, privacy policy, demo video and the paid CASA security assessment) or a Workspace account with an internal audience. it shows once per account and doesn't come back after you authorize.",
+  },
+  connectHelpContinue: { pt: "continuar no Google", en: "continue to Google" },
+  cancel: { pt: "cancelar", en: "cancel" },
   accounts: { pt: "contas", en: "accounts" },
   total: { pt: "total", en: "total" },
   freeInPool: { pt: "{size} livres no pool", en: "{size} free in the pool" },
@@ -101,6 +112,12 @@ const STRINGS = {
   copyDiagnostics: { pt: "copiar diagnóstico", en: "copy diagnostics" },
   copied: { pt: "copiado", en: "copied" },
   openIssue: { pt: "abrir issue no GitHub", en: "open issue on GitHub" },
+  copyReport: { pt: "copiar relatório", en: "copy report" },
+  reportCopied: { pt: "relatório copiado", en: "report copied" },
+  issuePrivateHint: {
+    pt: "repositório privado: se o GitHub mostrar 404, entre numa conta com acesso a ele (ou cole o relatório copiado numa issue que você abrir manualmente).",
+    en: "private repository: if GitHub shows 404, sign in with an account that has access (or paste the copied report into an issue you open yourself).",
+  },
   issueNeedsRepo: {
     pt: "repositório do GitHub não configurado no daemon",
     en: "no GitHub repository configured in the daemon",

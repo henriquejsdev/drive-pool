@@ -10,6 +10,7 @@ export function BugReportView({ prefs }: { prefs: Prefs }) {
   const [body, setBody] = useState("");
   const [status, setStatus] = useState<DaemonStatus | null>(null);
   const [copied, setCopied] = useState(false);
+  const [reportCopied, setReportCopied] = useState(false);
 
   useEffect(() => {
     getStatus()
@@ -41,6 +42,15 @@ export function BugReportView({ prefs }: { prefs: Prefs }) {
     window.setTimeout(() => setCopied(false), 1500);
   };
 
+  // full markdown report: paste it anywhere when the GitHub link 404s (private repo,
+  // wrong account) instead of retyping title, description and diagnostics by hand
+  const copyReport = async () => {
+    const md = `# ${title || "bug: "}\n\n${body}\n\n### diagnóstico\n\`\`\`\n${diagnostics}\n\`\`\`\n`;
+    await navigator.clipboard.writeText(md);
+    setReportCopied(true);
+    window.setTimeout(() => setReportCopied(false), 1500);
+  };
+
   return (
     <div className="view">
       <div className="toolbar">
@@ -66,6 +76,9 @@ export function BugReportView({ prefs }: { prefs: Prefs }) {
           <button className="btn ghost" onClick={() => void copy()}>
             {copied ? t("copied") : t("copyDiagnostics")}
           </button>
+          <button className="btn ghost" onClick={() => void copyReport()}>
+            {reportCopied ? t("reportCopied") : t("copyReport")}
+          </button>
           <button
             className="btn"
             disabled={!issueUrl}
@@ -75,6 +88,7 @@ export function BugReportView({ prefs }: { prefs: Prefs }) {
             {t("openIssue")}
           </button>
         </div>
+        {issueUrl ? <p className="muted small">{t("issuePrivateHint")}</p> : null}
         {!issueUrl && <p className="muted">{t("issueNeedsRepo")}</p>}
       </section>
     </div>

@@ -74,6 +74,34 @@ avisos/bloqueios do Google: [docs/GOOGLE-API.md](docs/GOOGLE-API.md) e manual.
 Depois de conectar as contas, `npm run cli -- sync` (ou **Armazenamento → sincronizar** na
 UI) importa o que já existia nos Drives; a partir daí a sincronização é incremental.
 
+## O aviso "Google não verificou este app"
+
+Ao conectar uma conta, a tela do Google pode avisar que o app não foi verificado. **É
+esperado e não é erro:**
+
+- o drive-pool usa o escopo restrito `https://www.googleapis.com/auth/drive` (ler e
+  escrever no Drive inteiro, não só nos arquivos que ele criou);
+- qualquer app **Externo** que peça escopos sensíveis/restritos e não tenha passado pela
+  verificação do Google mostra esse aviso, mesmo que você seja o autor do app;
+- o aviso é cosmético: ele aparece **uma vez por conta** (na autorização), não bloqueia a
+  API e não volta depois que a conta já autorizou o app.
+
+Para seguir: **Avançado → Acessar drive-pool (não seguro)** e marque a caixa do Google
+Drive na tela de permissões.
+
+**Por que não dá para simplesmente fazer sumir** (as três únicas saídas):
+
+| caminho | o que custa |
+|---|---|
+| deixar como está | aviso uma vez por conta; app **Em produção** (o que o projeto usa) para o refresh token não expirar em 7 dias |
+| conta Google Workspace | público **Interno** no projeto da organização: sem aviso, mas só contas daquele Workspace |
+| verificação do Google | domínio verificado, homepage, política de privacidade, vídeo de demonstração e avaliação de segurança **CASA** (paga, anual) — só faz sentido se o projeto distribuir um client único para muita gente |
+
+O escopo alternativo `drive.file` (não restrito, sem verificação pesada) não serve: o
+drive-pool importa, lê e manda para a lixeira arquivos que já existiam no Drive. Cada
+pessoa que usa o projeto cria o próprio OAuth client — passo a passo em
+[docs/GOOGLE-API.md](docs/GOOGLE-API.md#44-usando-como-open-source-cada-um-com-seu-oauth-client).
+
 ## Atalho de app (Windows)
 
 ```powershell

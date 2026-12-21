@@ -51,6 +51,7 @@ export default function App() {
   const [cwd, setCwd] = useState<string[]>([]);
   const [search, setSearch] = useState("");
   const [error, setError] = useState<string | null>(null);
+  const [connectUrl, setConnectUrl] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const folderInputRef = useRef<HTMLInputElement>(null);
   const searchInputRef = useRef<HTMLInputElement>(null);
@@ -181,10 +182,17 @@ export default function App() {
   const connect = async () => {
     try {
       const { url } = await connectAccount();
-      window.open(url, "_blank", "noopener");
+      // the consent screen always warns about the unverified app; explain it before
+      // sending the operator there instead of letting Google surprise them
+      setConnectUrl(url);
     } catch (err) {
       setError(String(err));
     }
+  };
+
+  const openConsent = () => {
+    if (connectUrl) window.open(connectUrl, "_blank", "noopener");
+    setConnectUrl(null);
   };
 
   const disconnect = async (account: Account) => {
@@ -437,6 +445,35 @@ export default function App() {
             e.target.value = "";
           }}
         />
+
+        {connectUrl && (
+          <div
+            className="preview-backdrop"
+            role="dialog"
+            aria-modal="true"
+            aria-label={t("connectHelpTitle")}
+            onMouseDown={(e) => {
+              if (e.target === e.currentTarget) setConnectUrl(null);
+            }}
+            onKeyDown={(e) => {
+              if (e.key === "Escape") setConnectUrl(null);
+            }}
+          >
+            <div className="connect-modal">
+              <h3>{t("connectHelpTitle")}</h3>
+              <p>{t("connectHelpBody")}</p>
+              <p className="muted small">{t("connectHelpWhy")}</p>
+              <div className="row connect-actions">
+                <button className="btn ghost" onClick={() => setConnectUrl(null)}>
+                  {t("cancel")}
+                </button>
+                <button className="btn" onClick={openConsent} autoFocus>
+                  {t("connectHelpContinue")}
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
       </div>
     </LangContext.Provider>
   );
