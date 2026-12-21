@@ -132,27 +132,53 @@ export async function createEmptyFile(
 }
 
 export interface OpenDownload {
-  stream: AsyncIterable<Uint8Array>;
+  stream: ReadableStream<Uint8Array>;
   mime: string | null;
 }
 
 export async function openDownload(token: string, fileId: string): Promise<OpenDownload> {
-  const res = await fetch(`${API}/files/${fileId}?alt=media`, { headers: auth(token) });
+  const res = await fetch(`${API}/files/${encodeURIComponent(fileId)}?alt=media`, {
+    headers: auth(token),
+  });
   if (!res.ok) throw new DriveError(res.status, `download: ${res.status} ${await res.text()}`);
   if (!res.body) throw new DriveError(502, "resposta sem corpo");
   return {
-    stream: res.body as unknown as AsyncIterable<Uint8Array>,
+    stream: res.body as unknown as ReadableStream<Uint8Array>,
     mime: res.headers.get("content-type"),
   };
 }
 
+export async function setTrashed(token: string, fileId: string, trashed: boolean): Promise<void> {
+  const res = await fetch(
+    `${API}/files/${encodeURIComponent(fileId)}?fields=id,trashed&supportsAllDrives=true`,
+    {
+      method: "PATCH",
+      headers: { ...auth(token), "content-type": "application/json" },
+      body: JSON.stringify({ trashed }),
+    },
+  );
+  if (!res.ok) {
+    throw new DriveError(
+      res.status,
+      `${trashed ? "trash" : "untrash"} ${fileId}: ${res.status} ${await res.text()}`,
+    );
+  }
+}
+
 export async function trashFile(token: string, fileId: string): Promise<void> {
-  const res = await fetch(`${API}/files/${fileId}?fields=id,trashed`, {
-    method: "PATCH",
-    headers: { ...auth(token), "content-type": "application/json" },
-    body: JSON.stringify({ trashed: true }),
-  });
-  if (!res.ok) throw new DriveError(res.status, `trash ${fileId}: ${res.status} ${await res.text()}`);
+  await setTrashed(token, fileId, true);
+}
+
+/** Permanently delete a Drive file. 404 means it is already gone, which is the goal. */
+export async function deletePermanently(token: string, fileId: string): Promise<void> {
+  const res = await fetch(
+    `${API}/files/${encodeURIComponent(fileId)}?supportsAllDrives=true`,
+    { method: "DELETE", headers: auth(token) },
+  );
+  if (res.status === 404) return;
+  if (!res.ok) {
+    throw new DriveError(res.status, `delete ${fileId}: ${res.status} ${await res.text()}`);
+  }
 }
 
 export async function revokeToken(token: string): Promise<void> {

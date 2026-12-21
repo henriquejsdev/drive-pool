@@ -1,5 +1,6 @@
 // language: TypeScript, file: web/src/components/DriveView.tsx
-// folders are virtual (derived from file paths), so browsing is pure client-side
+// folders are virtual (derived from file paths + explicit empty folders), so browsing is
+// pure client-side; renames and deletes hit the daemon
 import { useMemo, useState } from "react";
 import { type Account, type FileEntry, downloadUrl, formatBytes } from "../api.ts";
 import { useLang, useT } from "../i18n.ts";
@@ -7,11 +8,15 @@ import { Icon } from "./Icon.tsx";
 
 interface Props {
   files: FileEntry[];
+  folders: string[];
   cwd: string[];
   setCwd: (segments: string[]) => void;
   search: string;
   accounts: Account[];
   onDelete: (file: FileEntry) => void;
+  onRename: (file: FileEntry) => void;
+  onFolderRename: (folderPath: string) => void;
+  onFolderDelete: (folderPath: string) => void;
   onDropFiles: (file: File) => void;
   onNewFolder: () => void;
   onUploadFile: () => void;
@@ -26,6 +31,8 @@ interface FolderInfo {
   count: number;
   bytes: number;
   modified: number;
+  /** explicit folder row (no files yet) */
+  virtual?: boolean;
 }
 
 type Row =
@@ -34,11 +41,15 @@ type Row =
 
 export function DriveView({
   files,
+  folders,
   cwd,
   setCwd,
   search,
   accounts,
   onDelete,
+  onRename,
+  onFolderRename,
+  onFolderDelete,
   onDropFiles,
   onNewFolder,
   onUploadFile,
@@ -112,7 +123,17 @@ export function DriveView({
       }
     }
 
-    const folders: Row[] = [...folderMap.values()]
+    // explicit folders (including empty ones) live in the index, not in file paths
+    if (filterAccount === "all") {
+      for (const folder of folders) {
+        if (!folder.startsWith(prefix)) continue;
+        const seg = folder.slice(prefix.length).split("/")[0];
+        if (!seg || folderMap.has(seg)) continue;
+        folderMap.set(seg, { name: seg, count: 0, bytes: 0, modified: 0, virtual: true });
+      }
+    }
+
+    const foldersRows: Row[] = [...folderMap.values()]
       .sort((a, b) => a.name.localeCompare(b.name) * sort.dir)
       .map((info) => ({ kind: "folder" as const, info }));
     const fileRows: Row[] = direct
@@ -126,8 +147,8 @@ export function DriveView({
         return cmp * sort.dir;
       })
       .map((f) => ({ kind: "file" as const, file: f }));
-    return [...folders, ...fileRows];
-  }, [files, prefix, query, mode, filterAccount, sort]);
+    return [...foldersRows, ...fileRows];
+  }, [files, folders, prefix, query, mode, filterAccount, sort]);
 
   const toggleSort = (key: SortKey) =>
     setSort((s) => (s.key === key ? { key, dir: s.dir === 1 ? -1 : 1 } : { key, dir: 1 }));
@@ -252,28 +273,70 @@ export function DriveView({
             </tr>
           </thead>
           <tbody>
-            {rows.map((row) =>
-              row.kind === "folder" ? (
-                <tr
-                  key={`d:${row.info.name}`}
-                  className="file-row folder"
-                  onClick={() => setCwd([...cwd, row.info.name])}
-                >
-                  <td className="cell-name">
-                    <span className="file-icon folder">
-                      <Icon name="folder" />
-                    </span>{" "}
-                    {row.info.name}
-                  </td>
-                  <td className="muted">—</td>
-                  <td className="muted">{row.info.modified ? dateFmt.format(row.info.modified) : "—"}</td>
-                  <td className="muted">{formatBytes(row.info.bytes)}</td>
-                  <td className="cell-actions">
-                    <span className="muted small">{t("filesCount", { n: row.info.count })}</span>
-                  </td>
-                </tr>
-              ) : (
-                <tr key={`f:${row.file.path}`} className="file-row">
+            {rows.map((row) => {
+              if (row.kind === "folder") {
+                const folderPath = `${cwdPath === "/" ? "" : cwdPath}/${row.info.name}`;
+                const menuKey = `d:${row.info.name}`;
+                return (
+                  <tr
+                    key={menuKey}
+                    className="file-row folder"
+                    onClick={() => setCwd([...cwd, row.info.name])}
+                  >
+                    <td className="cell-name">
+                      <span className="file-icon folder">
+                        <Icon name="folder" />
+                      </span>{" "}
+                      {row.info.name}
+                    </td>
+                    <td className="muted">—</td>
+                    <td className="muted">
+                      {row.info.modified ? dateFmt.format(row.info.modified) : "—"}
+                    </td>
+                    <td className="muted">{formatBytes(row.info.bytes)}</td>
+                    <td className="cell-actions" onClick={(e) => e.stopPropagation()}>
+                      <span className="muted small">{t("filesCount", { n: row.info.count })}</span>
+                      <div className="row-menu-wrap">
+                        <button
+                          className="icon-btn"
+                          title={t("actionsCol")}
+                          onClick={() => setMenuFor(menuFor === menuKey ? null : menuKey)}
+                        >
+                          <Icon name="dots" />
+                        </button>
+                        {menuFor === menuKey && (
+                          <>
+                            <div className="menu-backdrop" onClick={() => setMenuFor(null)} />
+                            <div className="menu right">
+                              <button
+                                className="menu-item"
+                                onClick={() => {
+                                  setMenuFor(null);
+                                  onFolderRename(folderPath);
+                                }}
+                              >
+                                <Icon name="pencil" /> {t("folderRename")}
+                              </button>
+                              <button
+                                className="menu-item danger"
+                                onClick={() => {
+                                  setMenuFor(null);
+                                  onFolderDelete(folderPath);
+                                }}
+                              >
+                                <Icon name="trash" /> {t("folderDelete")}
+                              </button>
+                            </div>
+                          </>
+                        )}
+                      </div>
+                    </td>
+                  </tr>
+                );
+              }
+              const menuKey = `f:${row.file.path}`;
+              return (
+                <tr key={menuKey} className="file-row">
                   <td className="cell-name" title={row.file.path}>
                     <span className="file-icon">
                       <Icon name="file" />
@@ -300,17 +363,26 @@ export function DriveView({
                       <button
                         className="icon-btn"
                         title={t("actionsCol")}
-                        onClick={() => setMenuFor(menuFor === row.file.path ? null : row.file.path)}
+                        onClick={() => setMenuFor(menuFor === menuKey ? null : menuKey)}
                       >
                         <Icon name="dots" />
                       </button>
-                      {menuFor === row.file.path && (
+                      {menuFor === menuKey && (
                         <>
                           <div className="menu-backdrop" onClick={() => setMenuFor(null)} />
                           <div className="menu right">
                             <a className="menu-item" href={downloadUrl(row.file.path)} download>
                               <Icon name="download" /> {t("download")}
                             </a>
+                            <button
+                              className="menu-item"
+                              onClick={() => {
+                                setMenuFor(null);
+                                onRename(row.file);
+                              }}
+                            >
+                              <Icon name="pencil" /> {t("rename")}
+                            </button>
                             <button className="menu-item" onClick={() => void copyPath(row.file.path)}>
                               <Icon name="copy" /> {t("copyPath")}
                             </button>
@@ -329,8 +401,8 @@ export function DriveView({
                     </div>
                   </td>
                 </tr>
-              ),
-            )}
+              );
+            })}
           </tbody>
         </table>
       ) : (
@@ -363,7 +435,10 @@ export function DriveView({
                   <a className="icon-btn" href={downloadUrl(row.file.path)} download title={t("download")}>
                     <Icon name="download" />
                   </a>
-                  <button className="icon-btn" title={t("deleteFile")} onClick={() => onDelete(row.file)}>
+                  <button className="icon-btn" title={t("rename")} onClick={() => onRename(row.file)}>
+                    <Icon name="pencil" />
+                  </button>
+                  <button className="icon-btn danger" title={t("deleteFile")} onClick={() => onDelete(row.file)}>
                     <Icon name="trash" />
                   </button>
                 </div>

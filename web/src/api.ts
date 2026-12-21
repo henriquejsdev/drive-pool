@@ -16,6 +16,24 @@ export interface FileEntry {
   account: string;
   driveFileId: string;
   createdAt: number;
+  modifiedAt?: number;
+}
+
+export interface LargestEntry extends FileEntry {
+  id: number;
+}
+
+export interface TrashEntry {
+  id: number;
+  path: string;
+  size: number;
+  mime: string | null;
+  version: number;
+  account: string;
+  driveFileId: string;
+  deletedAt: number;
+  /** "pool" (deleted in the pool), "drive" (deleted in Google Drive), "version" (superseded) */
+  source: string | null;
 }
 
 export interface DaemonStatus {
@@ -29,6 +47,8 @@ export interface DaemonStatus {
   totalUsed: number;
   files: number;
   bytes: number;
+  trashCount?: number;
+  trashBytes?: number;
 }
 
 export type PlacementPolicy = "most_free" | "round_robin" | "affinity";
@@ -77,12 +97,40 @@ async function call<T>(path: string, init?: RequestInit): Promise<T> {
   return (await res.json()) as T;
 }
 
+function postJson<T>(path: string, payload: unknown, method = "POST"): Promise<T> {
+  return call<T>(path, {
+    method,
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+}
+
 export function listAccounts(fresh = false): Promise<Account[]> {
   return call(`/accounts${fresh ? "?fresh=1" : ""}`);
 }
 
 export function listFiles(prefix = "/"): Promise<FileEntry[]> {
   return call(`/files?prefix=${encodeURIComponent(prefix)}`);
+}
+
+export function listFolders(): Promise<{ folders: { path: string; createdAt: number }[] }> {
+  return call("/folders");
+}
+
+export function createFolder(path: string): Promise<{ path: string }> {
+  return postJson("/folders", { path });
+}
+
+export function deleteFolder(path: string): Promise<{ removed: string }> {
+  return call(`/folders?path=${encodeURIComponent(path)}`, { method: "DELETE" });
+}
+
+export function renameFolder(from: string, to: string): Promise<{ from: string; to: string; files: number }> {
+  return postJson("/folders/rename", { from, to });
+}
+
+export function moveFile(from: string, to: string): Promise<{ from: string; to: string; version: number }> {
+  return postJson("/files/move", { from, to });
 }
 
 export function getStatus(): Promise<DaemonStatus> {
@@ -110,16 +158,47 @@ export function deleteFile(path: string, force = false): Promise<{ removed: stri
   });
 }
 
+export function listLargest(account?: string, limit = 100): Promise<LargestEntry[]> {
+  const qs = new URLSearchParams({ limit: String(limit) });
+  if (account && account !== "all") qs.set("account", account);
+  return call(`/files/largest?${qs.toString()}`);
+}
+
+// ---------- trash ----------
+
+export function listTrash(account?: string): Promise<TrashEntry[]> {
+  const qs = account && account !== "all" ? `?account=${encodeURIComponent(account)}` : "";
+  return call(`/trash${qs}`);
+}
+
+export interface RestoreResult {
+  restored: string;
+  originalPath: string;
+  renamed: boolean;
+  warning: string | null;
+}
+
+export function restoreTrash(input: { id?: number; path?: string; force?: boolean }): Promise<RestoreResult> {
+  return postJson("/trash/restore", input);
+}
+
+export function purgeTrash(input: { id?: number; path?: string; force?: boolean }): Promise<{ purged: string; id: number }> {
+  return postJson("/trash/purge", input);
+}
+
+export function emptyTrash(
+  account?: string,
+): Promise<{ purged: number; failed: number; failures: { path: string; error: string }[] }> {
+  const qs = account && account !== "all" ? `?account=${encodeURIComponent(account)}` : "";
+  return call(`/trash${qs}`, { method: "DELETE" });
+}
+
 export function getSettings(): Promise<Settings> {
   return call("/settings");
 }
 
 export function saveSettings(patch: Partial<Settings>): Promise<Settings> {
-  return call("/settings", {
-    method: "PUT",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify(patch),
-  });
+  return postJson("/settings", patch, "PUT");
 }
 
 export function getUpdate(): Promise<UpdateState> {

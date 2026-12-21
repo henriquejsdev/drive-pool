@@ -2,13 +2,20 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
   type Account,
+  type DaemonStatus,
   type FileEntry,
   ApiError,
   connectAccount,
+  createFolder,
   deleteFile,
+  deleteFolder,
   disconnectAccount,
+  getStatus,
   listAccounts,
   listFiles,
+  listFolders,
+  moveFile,
+  renameFolder,
   syncNow,
 } from "./api.ts";
 import { BugReportView } from "./components/BugReportView.tsx";
@@ -17,6 +24,7 @@ import { Icon } from "./components/Icon.tsx";
 import { SettingsView } from "./components/SettingsView.tsx";
 import { Sidebar, type View } from "./components/Sidebar.tsx";
 import { StorageView } from "./components/StorageView.tsx";
+import { TrashView } from "./components/TrashView.tsx";
 import { type QueueItem, UploadQueue } from "./components/UploadQueue.tsx";
 import { LangContext, useT } from "./i18n.ts";
 import { type Prefs, applyPrefs, loadPrefs, savePrefs } from "./prefs.ts";
@@ -26,12 +34,19 @@ function joinPath(dir: string[], name: string): string {
   return `/${[...dir, ...clean.split("/").filter(Boolean)].join("/")}`;
 }
 
+function parentOf(path: string): string {
+  const i = path.lastIndexOf("/");
+  return i <= 0 ? "/" : path.slice(0, i);
+}
+
 export default function App() {
   const [prefs, setPrefs] = useState<Prefs>(() => loadPrefs());
   const t = useT();
   const [view, setView] = useState<View>("drive");
   const [accounts, setAccounts] = useState<Account[]>([]);
   const [files, setFiles] = useState<FileEntry[]>([]);
+  const [folders, setFolders] = useState<string[]>([]);
+  const [status, setStatus] = useState<DaemonStatus | null>(null);
   const [queue, setQueue] = useState<QueueItem[]>([]);
   const [cwd, setCwd] = useState<string[]>([]);
   const [search, setSearch] = useState("");
@@ -60,12 +75,38 @@ export default function App() {
     }
   }, []);
 
+  const refreshFolders = useCallback(async () => {
+    try {
+      const res = await listFolders();
+      setFolders(res.folders.map((f) => f.path));
+    } catch (err) {
+      setError(String(err));
+    }
+  }, []);
+
+  const refreshStatus = useCallback(async () => {
+    try {
+      setStatus(await getStatus());
+    } catch {
+      // status is only used for the trash badge; keep the last value on a hiccup
+    }
+  }, []);
+
+  const refreshAll = useCallback(() => {
+    void refreshAccounts();
+    void refreshFiles();
+    void refreshFolders();
+    void refreshStatus();
+  }, [refreshAccounts, refreshFiles, refreshFolders, refreshStatus]);
+
   useEffect(() => {
     void refreshAccounts();
     void refreshFiles();
+    void refreshFolders();
+    void refreshStatus();
     const timer = setInterval(() => void refreshAccounts(), 60_000);
     return () => clearInterval(timer);
-  }, [refreshAccounts, refreshFiles]);
+  }, [refreshAccounts, refreshFiles, refreshFolders, refreshStatus]);
 
   const upload = useCallback(
     (file: File) => {
@@ -92,6 +133,7 @@ export default function App() {
           update({ status: "done", progress: 1, account: body.account });
           void refreshFiles();
           void refreshAccounts();
+          void refreshStatus();
         } else {
           let msg = `${xhr.status}`;
           try {
@@ -107,7 +149,7 @@ export default function App() {
       xhr.onerror = () => update({ status: "error", error: "sem conexão com o daemon" });
       xhr.send(file);
     },
-    [cwd, refreshAccounts, refreshFiles],
+    [cwd, refreshAccounts, refreshFiles, refreshStatus],
   );
 
   const connect = async () => {
@@ -136,19 +178,18 @@ export default function App() {
         return;
       }
     }
-    void refreshAccounts();
-    void refreshFiles();
+    refreshAll();
   };
 
-  const remove = async (file: FileEntry) => {
-    if (!window.confirm(`apagar do pool: ${file.path}?`)) return;
+  const remove = async (path: string) => {
+    if (!window.confirm(`mover para a lixeira: ${path}?`)) return;
     try {
-      await deleteFile(file.path);
+      await deleteFile(path);
     } catch (err) {
       if (err instanceof ApiError && err.status === 502) {
         if (!window.confirm(`${err.message}\n\nRemover só do índice?`)) return;
         try {
-          await deleteFile(file.path, true);
+          await deleteFile(path, true);
         } catch (again) {
           setError(String(again));
           return;
@@ -158,28 +199,94 @@ export default function App() {
         return;
       }
     }
-    void refreshFiles();
-    void refreshAccounts();
+    refreshAll();
   };
 
-  const newFolder = () => {
+  const rename = async (file: FileEntry) => {
+    const input = window.prompt(t("renamePrompt"), file.path);
+    if (!input) return;
+    const trimmed = input.trim().replaceAll("\\", "/");
+    if (!trimmed) return;
+    const target = trimmed.includes("/")
+      ? trimmed.startsWith("/")
+        ? trimmed
+        : `/${trimmed}`
+      : `${parentOf(file.path) === "/" ? "" : parentOf(file.path)}/${trimmed}`;
+    if (target === file.path) return;
+    try {
+      await moveFile(file.path, target);
+      refreshAll();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    }
+  };
+
+  const renameFolderAction = async (folderPath: string) => {
+    const input = window.prompt(t("folderRenamePrompt"), folderPath);
+    if (!input) return;
+    let target = input.trim().replaceAll("\\", "/");
+    if (!target) return;
+    if (!target.startsWith("/")) target = `/${target}`;
+    target = target.replace(/\/+$/, "") || "/";
+    if (target === folderPath) return;
+    try {
+      await renameFolder(folderPath, target);
+      const cwdPath = "/" + cwd.join("/");
+      if (cwdPath === folderPath || cwdPath.startsWith(`${folderPath}/`)) {
+        const rest = cwdPath.slice(folderPath.length);
+        const nextPath = `${target === "/" ? "" : target}${rest}`;
+        setCwd(nextPath.split("/").filter(Boolean));
+      }
+      refreshAll();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    }
+  };
+
+  const deleteFolderAction = async (folderPath: string) => {
+    if (!window.confirm(t("folderDeleteConfirm", { path: folderPath }))) return;
+    try {
+      await deleteFolder(folderPath);
+      const cwdPath = "/" + cwd.join("/");
+      if (cwdPath === folderPath || cwdPath.startsWith(`${folderPath}/`)) {
+        const parent = parentOf(folderPath);
+        setCwd(parent === "/" ? [] : parent.split("/").filter(Boolean));
+      }
+      refreshAll();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    }
+  };
+
+  const newFolder = async () => {
     const name = window.prompt(t("folderNamePrompt"));
     if (!name) return;
-    const clean = name.trim().replaceAll("/", "-");
+    const clean = name.trim().replaceAll("/", "-").replaceAll("\\", "-");
     if (!clean) return;
-    setCwd([...cwd, clean]);
-    setView("drive");
+    const path = joinPath(cwd, clean);
+    try {
+      await createFolder(path);
+      setCwd([...cwd, clean]);
+      setView("drive");
+      refreshFolders();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    }
   };
 
   const driveProps = {
     files,
+    folders,
     cwd,
     setCwd,
     search,
     accounts,
-    onDelete: remove,
+    onDelete: (file: FileEntry) => void remove(file.path),
+    onRename: (file: FileEntry) => void rename(file),
+    onFolderRename: (p: string) => void renameFolderAction(p),
+    onFolderDelete: (p: string) => void deleteFolderAction(p),
     onDropFiles: upload,
-    onNewFolder: newFolder,
+    onNewFolder: () => void newFolder(),
     onUploadFile: () => fileInputRef.current?.click(),
   } as const;
 
@@ -219,7 +326,8 @@ export default function App() {
             view={view}
             setView={setView}
             accounts={accounts}
-            onNewFolder={newFolder}
+            trashCount={status?.trashCount}
+            onNewFolder={() => void newFolder()}
             onUploadFile={() => fileInputRef.current?.click()}
             onUploadFolder={() => folderInputRef.current?.click()}
           />
@@ -227,16 +335,17 @@ export default function App() {
           <main className="content">
             {view === "drive" && <DriveView {...driveProps} mode="browse" />}
             {view === "recent" && <DriveView {...driveProps} mode="recent" />}
+            {view === "trash" && <TrashView accounts={accounts} onChanged={refreshAll} />}
             {view === "storage" && (
               <StorageView
                 accounts={accounts}
                 onDisconnect={disconnect}
                 onRefresh={() => void refreshAccounts(true)}
                 onConnect={connect}
+                onTrash={(path) => void remove(path)}
                 onSync={async () => {
                   const reports = await syncNow(false);
-                  void refreshFiles();
-                  void refreshAccounts();
+                  refreshAll();
                   return reports;
                 }}
               />

@@ -6,8 +6,20 @@ import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { openDb } from "../src/db.ts";
-import { insertFile, latestFile, markDeleted, nextVersion } from "../src/library.ts";
-import { normalizePath, quotaBar } from "../src/util.ts";
+import {
+  freePath,
+  insertFile,
+  latestFile,
+  listLargest,
+  listTrash,
+  markDeleted,
+  nextVersion,
+  purgeRow,
+  renameFile,
+  restoreRow,
+  trashStats,
+} from "../src/library.ts";
+import { escapeLike, normalizePath, quotaBar } from "../src/util.ts";
 import { Vault } from "../src/vault.ts";
 
 // path rules
@@ -55,8 +67,47 @@ insertFile(db, {
   version: 2,
 });
 assert.equal(latestFile(db, "/f.bin")?.drive_file_id, "d2");
-markDeleted(db, latestFile(db, "/f.bin")!.id);
+markDeleted(db, latestFile(db, "/f.bin")!.id, "version");
 assert.equal(latestFile(db, "/f.bin")?.drive_file_id, "d1");
+
+// trash: source is recorded once, restore brings the row back, purge drops it
+const v2 = db.prepare("SELECT * FROM files WHERE drive_file_id = 'd2'").get() as { id: number };
+assert.equal((v2 as unknown as { trash_source: string }).trash_source, "version");
+assert.equal(listTrash(db).length, 1);
+assert.equal(trashStats(db).bytes, 20);
+restoreRow(db, v2.id, "/f.bin");
+assert.equal(latestFile(db, "/f.bin")?.drive_file_id, "d2");
+assert.equal(listTrash(db).length, 0);
+markDeleted(db, v2.id, "pool");
+purgeRow(db, v2.id);
+assert.equal(latestFile(db, "/f.bin")?.drive_file_id, "d1");
+
+// rename locks the path and refuses collisions; freePath adds the (2) suffix
+const moved = renameFile(db, "/f.bin", "/docs/renamed.bin");
+assert.equal(moved.path_locked, 1);
+assert.equal(latestFile(db, "/docs/renamed.bin")?.id, moved.id);
+assert.throws(() => renameFile(db, "/docs/renamed.bin", "/docs/renamed.bin"));
+insertFile(db, {
+  virtualPath: "/docs/renamed.bin",
+  accountId: 1,
+  driveFileId: "d3",
+  size: 50,
+  sha256: "h3",
+  mime: "x",
+  version: 2,
+});
+assert.equal(freePath(db, "/docs/renamed.bin", -1), "/docs/renamed (2).bin");
+
+// largest files ordering
+assert.equal(listLargest(db, undefined, 10)[0].drive_file_id, "d3");
+assert.equal(listLargest(db, 1, 10).length, 2);
+
+// LIKE escape keeps `_` and `%` literal
+assert.equal(escapeLike("a_b%c"), "a\\_b\\%c");
+
+// path validation rejects control characters and overlong segments
+assert.throws(() => normalizePath("/a\u0000b"), /controle/);
+assert.throws(() => normalizePath("/" + "x".repeat(300)), /segmento/);
 
 // quota bar edges
 assert.equal(quotaBar(0, 100, 10), "░".repeat(10));

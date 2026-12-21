@@ -4,12 +4,13 @@ import { type Account, formatBytes } from "../api.ts";
 import { useT } from "../i18n.ts";
 import { Icon, type IconName } from "./Icon.tsx";
 
-export type View = "drive" | "recent" | "storage" | "settings" | "report";
+export type View = "drive" | "recent" | "trash" | "storage" | "settings" | "report";
 
 interface Props {
   view: View;
   setView: (view: View) => void;
   accounts: Account[];
+  trashCount?: number;
   onNewFolder: () => void;
   onUploadFile: () => void;
   onUploadFolder: () => void;
@@ -19,11 +20,13 @@ function NavItem({
   icon,
   label,
   active,
+  badge,
   onClick,
 }: {
   icon: IconName;
   label: string;
   active: boolean;
+  badge?: number;
   onClick: () => void;
 }) {
   return (
@@ -31,7 +34,8 @@ function NavItem({
       <span className="nav-icon">
         <Icon name={icon} size={17} />
       </span>
-      {label}
+      <span className="nav-label">{label}</span>
+      {badge !== undefined && badge > 0 && <span className="nav-count">{badge}</span>}
     </button>
   );
 }
@@ -40,6 +44,7 @@ export function Sidebar({
   view,
   setView,
   accounts,
+  trashCount,
   onNewFolder,
   onUploadFile,
   onUploadFolder,
@@ -113,6 +118,13 @@ export function Sidebar({
           label={t("storageNav")}
           active={view === "storage"}
           onClick={() => setView("storage")}
+        />
+        <NavItem
+          icon="trash"
+          label={t("trashNav")}
+          active={view === "trash"}
+          badge={trashCount}
+          onClick={() => setView("trash")}
         />
         <div className="nav-sep" />
         <NavItem

@@ -10,7 +10,16 @@ import {
   saveSettings,
 } from "../api.ts";
 import { useT } from "../i18n.ts";
-import { ACCENT_PRESETS, type Prefs, type Theme } from "../prefs.ts";
+import {
+  ACCENT_PRESETS,
+  DEFAULT_PREFS,
+  PALETTES,
+  type Density,
+  type FontChoice,
+  type Prefs,
+  type Theme,
+} from "../prefs.ts";
+import { Icon } from "./Icon.tsx";
 
 interface Props {
   prefs: Prefs;
@@ -77,6 +86,31 @@ export function SettingsView({ prefs, setPrefs }: Props) {
     }
   };
 
+  const set = <K extends keyof Prefs>(key: K, value: Prefs[K]) =>
+    setPrefs({ ...prefs, [key]: value });
+
+  const applyPalette = (id: string) => {
+    const p = PALETTES.find((x) => x.id === id);
+    if (!p) return;
+    setPrefs({
+      ...prefs,
+      theme: p.theme,
+      accent: p.accent,
+      background: p.background,
+      panel: p.panel,
+      text: p.text,
+    });
+  };
+
+  const activePalette = PALETTES.find(
+    (p) =>
+      p.theme === prefs.theme &&
+      p.accent.toLowerCase() === prefs.accent.toLowerCase() &&
+      p.background.toLowerCase() === prefs.background.toLowerCase() &&
+      p.panel.toLowerCase() === prefs.panel.toLowerCase() &&
+      p.text.toLowerCase() === prefs.text.toLowerCase(),
+  );
+
   const policyHint =
     server?.placementPolicy === "round_robin"
       ? t("hintRoundRobin")
@@ -106,10 +140,7 @@ export function SettingsView({ prefs, setPrefs }: Props) {
         <div className="grid2">
           <label className="field">
             <span>{t("theme")}</span>
-            <select
-              value={prefs.theme}
-              onChange={(e) => setPrefs({ ...prefs, theme: e.target.value as Theme })}
-            >
+            <select value={prefs.theme} onChange={(e) => set("theme", e.target.value as Theme)}>
               <option value="dark">{t("themeDark")}</option>
               <option value="light">{t("themeLight")}</option>
               <option value="custom">{t("themeCustom")}</option>
@@ -117,52 +148,183 @@ export function SettingsView({ prefs, setPrefs }: Props) {
           </label>
           <label className="field">
             <span>{t("language")}</span>
-            <select
-              value={prefs.lang}
-              onChange={(e) => setPrefs({ ...prefs, lang: e.target.value as Prefs["lang"] })}
-            >
+            <select value={prefs.lang} onChange={(e) => set("lang", e.target.value as Prefs["lang"])}>
               <option value="pt">Português (Brasil)</option>
               <option value="en">English</option>
             </select>
           </label>
+        </div>
+
+        <div className="field">
+          <span>{t("palettes")}</span>
+          <div className="palette-grid">
+            {PALETTES.map((p) => (
+              <button
+                key={p.id}
+                className={`palette-card ${activePalette?.id === p.id ? "active" : ""}`}
+                onClick={() => applyPalette(p.id)}
+                title={p.name}
+              >
+                <span className="palette-preview" style={{ background: p.background }}>
+                  <span className="palette-panel" style={{ background: p.panel }}>
+                    <span className="palette-dot" style={{ background: p.accent }} />
+                    <span className="palette-line" style={{ background: p.text }} />
+                  </span>
+                </span>
+                <span className="palette-name">{p.name}</span>
+              </button>
+            ))}
+          </div>
+        </div>
+
+        <div className="grid2">
           <label className="field">
             <span>{t("accentColor")}</span>
             <div className="color-row">
-              <input
-                type="color"
-                value={prefs.accent}
-                onChange={(e) => setPrefs({ ...prefs, accent: e.target.value })}
-              />
+              <input type="color" value={prefs.accent} onChange={(e) => set("accent", e.target.value)} />
               <code>{prefs.accent}</code>
             </div>
           </label>
           {prefs.theme === "custom" && (
-            <label className="field">
-              <span>{t("backgroundColor")}</span>
-              <div className="color-row">
-                <input
-                  type="color"
-                  value={prefs.background}
-                  onChange={(e) => setPrefs({ ...prefs, background: e.target.value })}
-                />
-                <code>{prefs.background}</code>
-              </div>
-            </label>
+            <>
+              <label className="field">
+                <span>{t("backgroundColor")}</span>
+                <div className="color-row">
+                  <input
+                    type="color"
+                    value={prefs.background}
+                    onChange={(e) => set("background", e.target.value)}
+                  />
+                  <code>{prefs.background}</code>
+                </div>
+              </label>
+              <label className="field">
+                <span>{t("panelColor")}</span>
+                <div className="color-row">
+                  <input type="color" value={prefs.panel} onChange={(e) => set("panel", e.target.value)} />
+                  <code>{prefs.panel}</code>
+                </div>
+              </label>
+              <label className="field">
+                <span>{t("textColor")}</span>
+                <div className="color-row">
+                  <input type="color" value={prefs.text} onChange={(e) => set("text", e.target.value)} />
+                  <code>{prefs.text}</code>
+                </div>
+              </label>
+            </>
           )}
         </div>
+
         <div className="field">
           <span>{t("presets")}</span>
           <div className="swatches">
             {ACCENT_PRESETS.map((color) => (
               <button
                 key={color}
-                className={`swatch ${prefs.accent === color ? "active" : ""}`}
+                className={`swatch ${prefs.accent.toLowerCase() === color.toLowerCase() ? "active" : ""}`}
                 style={{ background: color }}
                 title={color}
-                onClick={() => setPrefs({ ...prefs, accent: color })}
+                onClick={() => set("accent", color)}
               />
             ))}
           </div>
+        </div>
+        <small className="muted">{t("appearanceHint")}</small>
+      </section>
+
+      <section className="card">
+        <h3>{t("layout")}</h3>
+        <div className="grid2">
+          <label className="field">
+            <span>{t("density")}</span>
+            <select value={prefs.density} onChange={(e) => set("density", e.target.value as Density)}>
+              <option value="compact">{t("densityCompact")}</option>
+              <option value="cozy">{t("densityCozy")}</option>
+              <option value="comfortable">{t("densityComfortable")}</option>
+            </select>
+          </label>
+          <label className="field">
+            <span>{t("fontFamily")}</span>
+            <select value={prefs.font} onChange={(e) => set("font", e.target.value as FontChoice)}>
+              <option value="system">{t("fontSystem")}</option>
+              <option value="mono">{t("fontMono")}</option>
+              <option value="serif">{t("fontSerif")}</option>
+            </select>
+          </label>
+          <label className="field">
+            <span>
+              {t("fontSize")} <code className="value-badge">{t("px", { n: prefs.fontSize })}</code>
+            </span>
+            <input
+              type="range"
+              min={12}
+              max={17}
+              step={1}
+              value={prefs.fontSize}
+              onChange={(e) => set("fontSize", Number(e.target.value))}
+            />
+          </label>
+          <label className="field">
+            <span>
+              {t("cornerRadius")} <code className="value-badge">{t("px", { n: prefs.radius })}</code>
+            </span>
+            <input
+              type="range"
+              min={0}
+              max={20}
+              step={1}
+              value={prefs.radius}
+              onChange={(e) => set("radius", Number(e.target.value))}
+            />
+          </label>
+          <label className="field">
+            <span>
+              {t("sidebarWidth")} <code className="value-badge">{t("px", { n: prefs.sidebarWidth })}</code>
+            </span>
+            <input
+              type="range"
+              min={200}
+              max={340}
+              step={4}
+              value={prefs.sidebarWidth}
+              onChange={(e) => set("sidebarWidth", Number(e.target.value))}
+            />
+          </label>
+          <label className="field">
+            <span>
+              {t("gridSize")} <code className="value-badge">{t("px", { n: prefs.gridSize })}</code>
+            </span>
+            <input
+              type="range"
+              min={140}
+              max={260}
+              step={10}
+              value={prefs.gridSize}
+              onChange={(e) => set("gridSize", Number(e.target.value))}
+            />
+          </label>
+        </div>
+        <label className="check">
+          <input
+            type="checkbox"
+            checked={prefs.reduceMotion}
+            onChange={(e) => set("reduceMotion", e.target.checked)}
+          />
+          {t("reduceMotion")}
+        </label>
+        <div className="row">
+          <button
+            className="btn ghost"
+            onClick={() =>
+              setPrefs({
+                ...DEFAULT_PREFS,
+                lang: prefs.lang,
+              })
+            }
+          >
+            <Icon name="restore" /> {t("resetAppearance")}
+          </button>
         </div>
       </section>
 

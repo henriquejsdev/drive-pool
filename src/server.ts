@@ -5,7 +5,7 @@ import { spawn } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
 import { existsSync } from "node:fs";
 import { open, rm } from "node:fs/promises";
-import { basename, join } from "node:path";
+import { join } from "node:path";
 import type { Readable } from "node:stream";
 import fastifyStatic from "@fastify/static";
 import Fastify from "fastify";
@@ -13,28 +13,43 @@ import { addAccount, getAccount, listAccounts, removeAccount } from "./accounts.
 import { ensureDataDir, loadConfig } from "./config.ts";
 import { openDb } from "./db.ts";
 import {
+  DriveError,
   createEmptyFile,
+  deletePermanently,
   openDownload,
   revokeToken,
+  setTrashed,
   trashFile,
   uploadResumable,
 } from "./drive.ts";
 import { PoolError } from "./errors.ts";
 import {
+  createFolder,
+  deleteFolder,
   filesOnAccount,
+  freePath,
+  getFileRow,
   insertFile,
   latestFile,
   listFiles,
+  listFolders,
+  listLargest,
+  listTrash,
   logOp,
   markDeleted,
   nextVersion,
+  purgeRow,
+  renameFile,
+  renameFolder,
+  restoreRow,
+  trashStats,
 } from "./library.ts";
 import { OAuthManager } from "./oauth.ts";
 import { QuotaOracle } from "./quota.ts";
 import { PlacementEngine } from "./router.ts";
 import { type PlacementPolicy, readSettings, writeSettings } from "./settings.ts";
 import { SyncEngine } from "./sync.ts";
-import { formatBytes, normalizePath } from "./util.ts";
+import { basenameOf, formatBytes, normalizePath } from "./util.ts";
 import { Vault } from "./vault.ts";
 import { Updater } from "./updater.ts";
 
@@ -50,20 +65,88 @@ const syncEngine = new SyncEngine(db, oauth);
 
 const app = Fastify({ logger: { level: "info" } });
 
+// ---------- local-only security guard ----------
+// The daemon listens on loopback, but any web page open in the same browser can still
+// send requests to 127.0.0.1 (CSRF) or resolve its own domain here (DNS rebinding).
+// Host allowlist kills rebinding; Origin/Sec-Fetch-Site check kills cross-site writes.
+const allowedHosts = new Set([
+  `127.0.0.1:${cfg.port}`,
+  `localhost:${cfg.port}`,
+  `[::1]:${cfg.port}`,
+  "127.0.0.1",
+  "localhost",
+  "[::1]",
+]);
+const allowedOrigins = new Set([
+  `http://127.0.0.1:${cfg.port}`,
+  `http://localhost:${cfg.port}`,
+  `http://[::1]:${cfg.port}`,
+]);
+
+const CSP =
+  "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; " +
+  "script-src 'self'; connect-src 'self'; font-src 'self'; object-src 'none'; " +
+  "base-uri 'none'; frame-ancestors 'none'; form-action 'self'";
+
+app.addHook("onRequest", async (req, reply) => {
+  const host = String(req.headers.host ?? "").toLowerCase();
+  if (!allowedHosts.has(host)) {
+    return reply.code(403).send({ error: { message: "host não permitido" } });
+  }
+  const method = req.method.toUpperCase();
+  if (method !== "GET" && method !== "HEAD" && method !== "OPTIONS") {
+    const origin = req.headers.origin;
+    if (origin !== undefined) {
+      if (!allowedOrigins.has(String(origin).toLowerCase())) {
+        return reply.code(403).send({ error: { message: "origem não permitida" } });
+      }
+    } else {
+      const site = req.headers["sec-fetch-site"];
+      if (typeof site === "string" && site !== "same-origin" && site !== "none") {
+        return reply.code(403).send({ error: { message: "origem não permitida" } });
+      }
+    }
+  }
+});
+
+app.addHook("onSend", async (_req, reply, payload) => {
+  reply.header("x-content-type-options", "nosniff");
+  reply.header("x-frame-options", "DENY");
+  reply.header("referrer-policy", "no-referrer");
+  reply.header("cross-origin-opener-policy", "same-origin");
+  reply.header("cross-origin-resource-policy", "same-origin");
+  reply.header("permissions-policy", "camera=(), microphone=(), geolocation=()");
+  reply.header("content-security-policy", CSP);
+  return payload;
+});
+
 // raw octet-stream bodies stay streams: a 5 GB upload never lands in RAM
 app.addContentTypeParser("application/octet-stream", (_req, payload, done) => {
   done(null, payload);
 });
 
 app.setErrorHandler((err, _req, reply) => {
-  const status =
-    err instanceof PoolError
-      ? err.status
-      : typeof (err as { statusCode?: number }).statusCode === "number"
-        ? (err as { statusCode: number }).statusCode
-        : 500;
-  const message = (err instanceof Error ? err.message : String(err)) || "erro interno";
-  app.log.error({ status, message });
+  let status: number;
+  let message: string;
+  if (err instanceof PoolError) {
+    status = err.status;
+    message = err.message;
+  } else if (err instanceof DriveError) {
+    status = err.status === 404 ? 404 : err.status === 401 || err.status === 403 ? 401 : 502;
+    message = err.message.slice(0, 300);
+  } else {
+    const code = (err as { statusCode?: number }).statusCode;
+    status = typeof code === "number" ? code : 500;
+    if (status < 500) {
+      message = err instanceof Error ? err.message : String(err);
+    } else if (err instanceof Error && /invalid_grant/.test(err.message)) {
+      status = 401;
+      message = "conta precisa reconectar (refresh token inválido ou expirado)";
+    } else {
+      app.log.error({ err }, "erro interno");
+      message = "erro interno do daemon (veja o log)";
+    }
+  }
   reply.status(status).send({ error: { message } });
 });
 
@@ -97,6 +180,18 @@ function escapeHtml(s: string): string {
   );
 }
 
+/** Resolve `?account=email` (or `all`/absent) into an account id. */
+function accountFilter(value: string | undefined): number | undefined {
+  if (!value || value === "all") return undefined;
+  const account = listAccounts(db).find((a) => a.email === value);
+  if (!account) throw new PoolError(404, `conta não encontrada: ${value}`);
+  return account.id;
+}
+
+function driveErrorText(err: unknown): string {
+  return err instanceof Error ? err.message : String(err);
+}
+
 app.get("/health", async () => ({ ok: true }));
 
 app.get("/status", async () => {
@@ -104,6 +199,7 @@ app.get("/status", async () => {
   const files = db
     .prepare("SELECT COUNT(*) AS n, COALESCE(SUM(size),0) AS bytes FROM files WHERE deleted_at IS NULL")
     .get() as { n: number; bytes: number };
+  const trash = trashStats(db);
   return {
     ok: true,
     daemon: `http://${cfg.host}:${cfg.port}`,
@@ -115,6 +211,8 @@ app.get("/status", async () => {
     totalUsed: accounts.reduce((s, a) => s + a.quota_used, 0),
     files: Number(files.n),
     bytes: Number(files.bytes),
+    trashCount: trash.count,
+    trashBytes: trash.bytes,
   };
 });
 
@@ -170,6 +268,7 @@ app.get("/accounts", async (req) => {
 
 app.delete("/accounts/:id", async (req) => {
   const id = Number((req.params as { id: string }).id);
+  if (!Number.isInteger(id) || id <= 0) throw new PoolError(400, "id de conta inválido");
   const account = getAccount(db, id);
   if (!account) throw new PoolError(404, "conta não existe no pool");
   const stats = filesOnAccount(db, id);
@@ -186,7 +285,9 @@ app.delete("/accounts/:id", async (req) => {
     // token revoke is best effort; the local removal is what the operator asked for
   }
   db.prepare("DELETE FROM files WHERE account_id = ?").run(id);
+  db.prepare("DELETE FROM settings WHERE key = ?").run(`sync_token:${id}`);
   removeAccount(db, id);
+  oauth.invalidate(id);
   logOp(db, "disconnect", { email: account.email }, { filesRemoved: stats.count });
   return { removed: account.email, filesRemoved: stats.count };
 });
@@ -230,36 +331,61 @@ app.get("/files", async (req) => {
     account: getAccount(db, f.account_id)?.email ?? `#${f.account_id}`,
     driveFileId: f.drive_file_id,
     createdAt: f.created_at,
+    modifiedAt: f.mtime ?? f.created_at,
+  }));
+});
+
+app.get("/files/largest", async (req) => {
+  const q = req.query as Record<string, string>;
+  const accountId = accountFilter(q.account);
+  const raw = Number(q.limit ?? 100);
+  const limit = Number.isFinite(raw) ? Math.min(500, Math.max(1, Math.trunc(raw))) : 100;
+  return listLargest(db, accountId, limit).map((f) => ({
+    id: f.id,
+    path: f.virtual_path,
+    size: f.size,
+    mime: f.mime,
+    version: f.version,
+    account: f.account_email,
+    driveFileId: f.drive_file_id,
+    createdAt: f.created_at,
+    modifiedAt: f.mtime ?? f.created_at,
   }));
 });
 
 app.put("/files", async (req, reply) => {
   const q = req.query as Record<string, string>;
   const virtualPath = normalizePath(q.path ?? "");
+  const name = basenameOf(virtualPath);
+  if (!name) throw new PoolError(400, "o path precisa incluir um nome de arquivo");
   const body = req.body as Readable | undefined;
   if (!body || typeof (body as unknown as AsyncIterable<Buffer>)[Symbol.asyncIterator] !== "function") {
     throw new PoolError(400, "corpo bruto ausente; envie application/octet-stream");
   }
 
-  const tmp = join(cfg.dataDir, "tmp", `${Date.now()}-${randomBytes(4).toString("hex")}`);
-  const hash = createHash("sha256");
-  let size = 0;
-  const fh = await open(tmp, "w");
-  try {
-    for await (const chunk of body as unknown as AsyncIterable<Buffer>) {
-      hash.update(chunk);
-      await fh.write(chunk);
-      size += chunk.length;
-    }
-  } finally {
-    await fh.close();
-  }
+  const mimeRaw = String(req.headers["x-file-mime"] ?? "application/octet-stream").trim().toLowerCase();
+  const mime = /^[a-z0-9][a-z0-9!#$&^_.+-]*\/[a-z0-9][a-z0-9!#$&^_.+-]*$/.test(mimeRaw)
+    ? mimeRaw
+    : "application/octet-stream";
 
+  const tmp = join(cfg.dataDir, "tmp", `${Date.now()}-${randomBytes(8).toString("hex")}.part`);
   try {
+    const hash = createHash("sha256");
+    let size = 0;
+    const fh = await open(tmp, "w");
+    try {
+      for await (const chunk of body as unknown as AsyncIterable<Buffer | string>) {
+        const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+        hash.update(buf);
+        await fh.write(buf);
+        size += buf.length;
+      }
+    } finally {
+      await fh.close();
+    }
+
     const target = await placement.pick(size, virtualPath);
     const token = await oauth.accessTokenFor(target.account);
-    const mime = String(req.headers["x-file-mime"] ?? "application/octet-stream");
-    const name = basename(virtualPath);
 
     const driveId =
       size === 0
@@ -278,7 +404,7 @@ app.put("/files", async (req, reply) => {
       version,
     });
     if (previous) {
-      markDeleted(db, previous.id);
+      markDeleted(db, previous.id, "version");
       try {
         const prevAccount = getAccount(db, previous.account_id);
         if (prevAccount) await trashFile(await oauth.accessTokenFor(prevAccount), previous.drive_file_id);
@@ -302,6 +428,15 @@ app.put("/files", async (req, reply) => {
   }
 });
 
+app.post("/files/move", async (req) => {
+  const body = (req.body ?? {}) as { from?: string; to?: string };
+  const from = normalizePath(body.from ?? "");
+  const to = normalizePath(body.to ?? "");
+  const row = renameFile(db, from, to);
+  logOp(db, "move", { from, to }, { id: row.id });
+  return { from, to: row.virtual_path, version: row.version };
+});
+
 app.get("/files/download", async (req, reply) => {
   const q = req.query as Record<string, string>;
   const virtualPath = normalizePath(q.path ?? "");
@@ -311,19 +446,42 @@ app.get("/files/download", async (req, reply) => {
   if (!account) throw new PoolError(410, "conta do arquivo foi removida do pool");
   const token = await oauth.accessTokenFor(account);
   const { stream, mime } = await openDownload(token, row.drive_file_id);
+  const fileName = basenameOf(virtualPath) || "arquivo";
 
   reply.hijack();
   reply.raw.writeHead(200, {
+    // always a download: an uploaded/synced HTML file must never render on the daemon origin
     "content-type": mime ?? row.mime ?? "application/octet-stream",
+    "content-disposition": `attachment; filename*=UTF-8''${encodeURIComponent(fileName)}`,
+    "content-security-policy": "sandbox",
+    "x-content-type-options": "nosniff",
+    "cache-control": "no-store",
     ...(row.size > 0 ? { "content-length": String(row.size) } : {}),
-    "x-pool-account": account.email,
+    "x-pool-account": account.email.replace(/[^\x20-\x7e]/g, "?"),
   });
-  for await (const chunk of stream) {
-    if (!reply.raw.write(chunk)) {
-      await new Promise((r) => reply.raw.once("drain", r));
+
+  const reader = stream.getReader();
+  let clientGone = false;
+  const onClose = () => {
+    clientGone = true;
+    void reader.cancel().catch(() => undefined);
+  };
+  reply.raw.on("close", onClose);
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done || clientGone) break;
+      if (!reply.raw.write(value)) {
+        await new Promise<void>((resolve) => reply.raw.once("drain", resolve));
+      }
     }
+  } catch {
+    // client aborted or Drive dropped mid-stream; nothing sensible left to send
+  } finally {
+    reply.raw.off("close", onClose);
+    void reader.cancel().catch(() => undefined);
+    if (!reply.raw.writableEnded) reply.raw.end();
   }
-  reply.raw.end();
 });
 
 app.delete("/files", async (req) => {
@@ -337,22 +495,176 @@ app.delete("/files", async (req) => {
       await trashFile(await oauth.accessTokenFor(account), row.drive_file_id);
     } catch (err) {
       if (q.force !== "1") {
-        const msg = err instanceof Error ? err.message : String(err);
         throw new PoolError(
           502,
-          `não consegui apagar no Drive de ${account.email}: ${msg} (force=1 remove só do índice)`,
+          `não consegui mover para a lixeira do Drive de ${account.email}: ${driveErrorText(err)} (force=1 tira só do índice)`,
         );
       }
     }
   }
-  markDeleted(db, row.id);
-  logOp(db, "rm", { virtualPath }, { account: account?.email ?? null, version: row.version });
+  markDeleted(db, row.id, "pool");
+  logOp(db, "trash", { virtualPath }, { account: account?.email ?? null, version: row.version });
   return { removed: virtualPath, version: row.version };
+});
+
+// ---------- trash ----------
+
+app.get("/trash", async (req) => {
+  const q = req.query as Record<string, string>;
+  const accountId = accountFilter(q.account);
+  return listTrash(db, accountId).map((f) => ({
+    id: f.id,
+    path: f.virtual_path,
+    size: f.size,
+    mime: f.mime,
+    version: f.version,
+    account: f.account_email,
+    driveFileId: f.drive_file_id,
+    deletedAt: f.deleted_at,
+    source: f.trash_source,
+  }));
+});
+
+function findTrashRow(input: { id?: number; path?: string }) {
+  let row = undefined as ReturnType<typeof getFileRow>;
+  if (typeof input.id === "number" && Number.isInteger(input.id)) {
+    row = getFileRow(db, input.id);
+  } else if (input.path) {
+    const p = normalizePath(input.path);
+    row = db
+      .prepare(
+        "SELECT * FROM files WHERE virtual_path = ? AND deleted_at IS NOT NULL ORDER BY deleted_at DESC, id DESC LIMIT 1",
+      )
+      .get(p) as unknown as ReturnType<typeof getFileRow>;
+  } else {
+    throw new PoolError(400, "informe id ou path");
+  }
+  if (!row || row.deleted_at === null) throw new PoolError(404, "arquivo não está na lixeira");
+  return row;
+}
+
+app.post("/trash/restore", async (req) => {
+  const body = (req.body ?? {}) as { id?: number; path?: string; force?: boolean };
+  const row = findTrashRow(body);
+  const account = getAccount(db, row.account_id);
+  let warning: string | undefined;
+  if (account) {
+    try {
+      await setTrashed(await oauth.accessTokenFor(account), row.drive_file_id, false);
+    } catch (err) {
+      const gone = err instanceof DriveError && err.status === 404;
+      if (!body.force) {
+        throw new PoolError(
+          502,
+          gone
+            ? `o arquivo não existe mais no Drive de ${account.email} (foi excluído de vez lá); use force para restaurar só no índice`
+            : `não consegui restaurar no Drive de ${account.email}: ${driveErrorText(err)} (force=1 restaura só no índice)`,
+        );
+      }
+      warning = gone
+        ? "restaurado só no índice: o arquivo não existe mais no Drive"
+        : `restaurado só no índice: falha no Drive (${driveErrorText(err).slice(0, 160)})`;
+    }
+  } else {
+    warning = "conta do arquivo não existe mais; restaurado só no índice";
+  }
+  const target = freePath(db, row.virtual_path, row.id);
+  restoreRow(db, row.id, target);
+  logOp(db, "restore", { id: row.id }, { path: target, warning: warning ?? null });
+  return {
+    restored: target,
+    originalPath: row.virtual_path,
+    renamed: target !== row.virtual_path,
+    warning: warning ?? null,
+  };
+});
+
+app.post("/trash/purge", async (req) => {
+  const body = (req.body ?? {}) as { id?: number; path?: string; force?: boolean };
+  const row = findTrashRow(body);
+  const account = getAccount(db, row.account_id);
+  if (account) {
+    try {
+      await deletePermanently(await oauth.accessTokenFor(account), row.drive_file_id);
+    } catch (err) {
+      if (!body.force) {
+        throw new PoolError(
+          502,
+          `não consegui excluir de vez no Drive de ${account.email}: ${driveErrorText(err)} (force=1 tira só do índice)`,
+        );
+      }
+    }
+  }
+  purgeRow(db, row.id);
+  logOp(db, "purge", { id: row.id }, { path: row.virtual_path });
+  return { purged: row.virtual_path, id: row.id };
+});
+
+app.delete("/trash", async (req) => {
+  const q = req.query as Record<string, string>;
+  const accountId = accountFilter(q.account);
+  const rows = listTrash(db, accountId);
+  const failures: { path: string; error: string }[] = [];
+  let purged = 0;
+
+  // bounded concurrency: emptying a large trash should not take forever nor hammer the API
+  let cursor = 0;
+  const worker = async (): Promise<void> => {
+    for (;;) {
+      const index = cursor++;
+      if (index >= rows.length) return;
+      const row = rows[index];
+      const account = getAccount(db, row.account_id);
+      try {
+        if (account) {
+          await deletePermanently(await oauth.accessTokenFor(account), row.drive_file_id);
+        }
+        purgeRow(db, row.id);
+        purged++;
+      } catch (err) {
+        failures.push({ path: row.virtual_path, error: driveErrorText(err).slice(0, 200) });
+      }
+    }
+  };
+  await Promise.all([worker(), worker(), worker(), worker()]);
+  logOp(db, "empty_trash", { account: q.account ?? "all" }, { purged, failed: failures.length });
+  return { purged, failed: failures.length, failures: failures.slice(0, 25) };
+});
+
+// ---------- folders ----------
+
+app.get("/folders", async () => ({
+  folders: listFolders(db).map((f) => ({ path: f.virtual_path, createdAt: f.created_at })),
+}));
+
+app.post("/folders", async (req) => {
+  const body = (req.body ?? {}) as { path?: string };
+  const path = normalizePath(body.path ?? "");
+  const row = createFolder(db, path);
+  logOp(db, "mkdir", { path }, { ok: true });
+  return { path: row.virtual_path };
+});
+
+app.delete("/folders", async (req) => {
+  const q = req.query as Record<string, string>;
+  const path = normalizePath(q.path ?? "");
+  deleteFolder(db, path);
+  logOp(db, "rmdir", { path }, { ok: true });
+  return { removed: path };
+});
+
+app.post("/folders/rename", async (req) => {
+  const body = (req.body ?? {}) as { from?: string; to?: string };
+  const from = normalizePath(body.from ?? "");
+  const to = normalizePath(body.to ?? "");
+  const result = renameFolder(db, from, to);
+  logOp(db, "move_folder", { from, to }, result);
+  return { from, to, files: result.files };
 });
 
 const webRoot = join(process.cwd(), "web", "dist");
 if (existsSync(webRoot)) {
-  await app.register(fastifyStatic, { root: webRoot, prefix: "/" });
+  await app.register(fastifyStatic, { root: webRoot, prefix: "/", dotfiles: "deny" });
 } else {
   app.get("/", async () => ({
     ok: true,

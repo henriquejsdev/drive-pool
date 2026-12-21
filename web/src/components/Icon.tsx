@@ -19,8 +19,16 @@ export type IconName =
   | "grid"
   | "list"
   | "chevron-right"
+  | "chevron-down"
   | "x"
-  | "copy";
+  | "copy"
+  | "restore"
+  | "pencil"
+  | "move"
+  | "palette"
+  | "check"
+  | "flame"
+  | "info";
 
 const PATHS: Record<IconName, ReactNode> = {
   plus: <path d="M12 5v14M5 12h14" />,
@@ -107,11 +115,51 @@ const PATHS: Record<IconName, ReactNode> = {
   ),
   list: <path d="M4 6h16M4 12h16M4 18h16" />,
   "chevron-right": <path d="m9 5 7 7-7 7" />,
+  "chevron-down": <path d="m5 9 7 7 7-7" />,
   x: <path d="M6 6l12 12M18 6 6 18" />,
   copy: (
     <>
       <rect x="9" y="9" width="11" height="11" rx="2" />
       <path d="M5 15V5a1 1 0 0 1 1-1h10" />
+    </>
+  ),
+  restore: (
+    <>
+      <path d="M4 5v5h5" />
+      <path d="M5.5 10a7.5 7.5 0 1 1 1.8 7.8" />
+    </>
+  ),
+  pencil: (
+    <>
+      <path d="M4 20h4L19.5 8.5a2.1 2.1 0 0 0-3-3L5 17v3Z" />
+      <path d="M14.5 7.5 17 10" />
+    </>
+  ),
+  move: (
+    <>
+      <path d="M3 7a2 2 0 0 1 2-2h4l2 2.5h8a2 2 0 0 1 2 2V17a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7Z" />
+      <path d="M10 13h5M13 10.5 15.5 13 13 15.5" />
+    </>
+  ),
+  palette: (
+    <>
+      <path d="M12 3.5a8.5 8.5 0 1 0 0 17c1.3 0 1.9-.9 1.9-1.8 0-1.4-1-1.9-1-3 0-.9.7-1.7 1.7-1.7h2A4 4 0 0 0 20.5 10c0-3.6-3.8-6.5-8.5-6.5Z" />
+      <circle cx="7.8" cy="11" r="1.1" fill="currentColor" stroke="none" />
+      <circle cx="10.5" cy="7.5" r="1.1" fill="currentColor" stroke="none" />
+      <circle cx="14.5" cy="8" r="1.1" fill="currentColor" stroke="none" />
+    </>
+  ),
+  check: <path d="m5 12.5 4.5 4.5L19 7.5" />,
+  flame: (
+    <>
+      <path d="M12 3.5c1 3 4.5 4.6 4.5 9a4.5 4.5 0 0 1-9 0c0-2 1-3.2 1.7-4.2.5 1 1.2 1.5 1.8 1.5.5-2.4.5-4.4 1-6.3Z" />
+      <path d="M12 21c-1.8 0-3-1.3-3-3 0-1.3.8-2 1.5-2.7.3.6.8.9 1.2.9.3-1 .3-1.7.3-2.2.9 1 3 1.8 3 4 0 1.7-1.2 3-3 3Z" />
+    </>
+  ),
+  info: (
+    <>
+      <circle cx="12" cy="12" r="8.5" />
+      <path d="M12 11v5.5M12 7.7h.01" />
     </>
   ),
 };

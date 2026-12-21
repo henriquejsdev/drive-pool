@@ -109,20 +109,48 @@ Na UI: **Armazenamento → sincronizar**.
 - Renomear/mover uma pasta não gera evento de mudança para os filhos; quando uma pasta muda, a conta inteira é revarrida.
 - Google Docs/Sheets/Slides nativos ficam de fora (não há binário para baixar via `alt=media`).
 - Nome igual em contas diferentes vira `nome (2).ext` em vez de esconder um dos arquivos.
-- Pastas vazias não aparecem: pastas são derivadas dos caminhos dos arquivos.
+- Pastas vazias criadas pelo pool ficam numa tabela própria (`folders`) e continuam aparecendo depois de reiniciar; pastas com arquivos continuam derivadas dos caminhos.
 - O que foi apagado no Drive enquanto o daemon estava parado some do índice na próxima varredura completa.
+- Arquivos apagados **pelo pool** (lixeira) não são ressuscitados pelo sync: o sync só revive linhas cuja origem da exclusão foi o próprio Drive.
 
 ## 5. Usando a UI
 
-`http://127.0.0.1:7331` (ou o atalho). Três abas:
+`http://127.0.0.1:7331` (ou o atalho). Abas na barra lateral:
 
-- **arquivos** — namespace unificado, pastas virtuais, busca, upload por drag-drop com
-  fila e progresso, download e exclusão. Cada arquivo mostra a conta que o serve.
-- **configurações** — aparência e comportamento (seção 7).
-- **reportar bug** — formulário que abre uma issue no GitHub já com o diagnóstico
+- **Meu Drive** — namespace unificado, pastas virtuais (inclusive vazias), busca, upload
+  por drag-drop com fila e progresso, download, renomear/mover, criar/renomear/apagar
+  pasta e mover arquivo para a lixeira. Cada arquivo mostra a conta que o serve.
+- **Recentes** — todos os arquivos ordenados por data.
+- **Armazenamento** — quota somada, cartão por conta conectada (usada/limite, arquivos
+  indexados, desconectar, sincronizar) e **Maiores arquivos**: tabela ranqueada com
+  caminho, conta dona, barra relativa ao maior, tamanho e ações (baixar / mandar para a
+  lixeira). O select filtra por **Todos** ou por um e-mail conectado; o segundo select
+  escolhe o top N (25/50/100/250/500).
+- **Lixeira** — arquivos excluídos pelo pool (contador na barra lateral). Cada linha mostra
+  origem da exclusão (`pool` = apagado pelo drive-pool, `drive` = já estava na lixeira do
+  Google, `version` = versão antiga substituída por um upload novo), data, tamanho e
+  ações **restaurar** (desfaz o `trashed` no Drive e devolve ao índice; se o caminho
+  original estiver ocupado, restaura como `nome (2).ext`) e **excluir de vez** (apaga no
+  Drive com `DELETE` permanente e remove do índice). **Esvaziar lixeira** faz o mesmo
+  para todos de uma vez. Se o Google recusar a operação remota, a UI oferece a opção de
+  agir só no índice (`force`).
+- **Configurações** — aparência, layout e tipografia, alocação, atualizações (seção 7).
+- **Reportar bug** — formulário que abre uma issue no GitHub já com o diagnóstico
   (versão, contas, arquivos, tema, user-agent).
 
-Painel esquerdo: contas conectadas, quota de cada uma, total somado, desconectar.
+Painel esquerdo: menu **Novo** (pasta, upload de arquivo, upload de pasta), navegação e
+medidor de armazenamento somado das contas.
+
+### 5.1 Fluxo de exclusão
+
+1. `excluir` no arquivo manda a linha para a lixeira do pool (`deleted_at` preenchido).
+   Por padrão o arquivo também vai para a lixeira do Google (`files.update` com
+   `trashed: true`), de onde ainda pode ser recuperado pelo Drive.
+2. Na aba **Lixeira** ele pode ser **restaurado** (volta ao caminho original, ou ganha
+   sufixo `(2)` se o caminho foi ocupado) ou **excluído de vez** (`files.delete`
+   permanente + linha removida).
+3. Um upload novo por cima de um arquivo existente cria uma versão; a versão anterior
+   aparece na lixeira com origem `version` e pode ser restaurada.
 
 ## 6. Usando a CLI
 
@@ -133,11 +161,22 @@ npm run cli -- quota                   # alias de accounts --fresh
 npm run cli -- ls [/prefixo]            # namespace unificado
 npm run cli -- put .\filme.mkv [/filme.mkv]   # upload (default: /<nome>)
 npm run cli -- get /filme.mkv [-o .\copia]    # download
-npm run cli -- rm /filme.mkv [--force]  # apaga no Drive e no índice
+npm run cli -- mv /a.txt /docs/a.txt    # renomeia/move no índice (trava o caminho)
+npm run cli -- mkdir /docs/vazio        # cria pasta vazia persistente
+npm run cli -- largest [N] [--account email]  # maiores arquivos (default 50)
+npm run cli -- rm /filme.mkv [--force]  # manda para a lixeira do pool + Drive
+npm run cli -- trash [--account email]  # lista a lixeira
+npm run cli -- restore /filme.mkv [--force]   # restaura da lixeira
+npm run cli -- purge /filme.mkv [--force]     # exclui de vez (Drive + índice)
+npm run cli -- empty-trash [--account email]  # esvazia a lixeira
+npm run cli -- sync [--full] [--account email] # varredura completa + incremental
 npm run cli -- settings [chave valor]   # lê/grava configurações
 npm run cli -- disconnect <email> [--force]   # desconecta conta
-npm run cli -- status                  # estado do daemon
+npm run cli -- status                  # estado do daemon (inclui lixeira)
 ```
+
+`--force` em `rm`/`restore`/`purge` age só no índice quando a chamada ao Google falha
+(ex.: token sem permissão ou arquivo já removido no Drive).
 
 ## 7. Configurações
 
@@ -145,9 +184,24 @@ npm run cli -- status                  # estado do daemon
 
 | opção | valores |
 |---|---|
-| tema | escuro, claro, personalizado (com cor de fundo própria) |
-| cor principal | color picker + paletas rápidas |
+| tema | escuro, claro, personalizado |
+| paletas | 8 combinações prontas (clique aplica tema + cores de uma vez) |
+| cor principal | color picker + 12 amostras rápidas |
+| cores do tema personalizado | fundo, painel, texto (derivados para painéis, bordas e estados) |
 | idioma | português (Brasil), English |
+
+**Layout e tipografia** (por navegador):
+
+| opção | valores |
+|---|---|
+| densidade | compacta, confortável (default), espaçosa — muda altura de linha e padding |
+| fonte | sistema, mono, serif |
+| tamanho da fonte | 12–17 px |
+| raio das bordas | 0–20 px |
+| largura da barra lateral | 200–340 px |
+| tamanho da grade | 140–260 px (cartões na visão de grade) |
+| reduzir animações | desliga transições/animações |
+| restaurar padrão | volta tema/layout para o default mantendo o idioma |
 
 **Alocação** (no daemon, muda o comportamento na hora):
 
@@ -195,6 +249,37 @@ roda `npm install` se as dependências mudaram, e reinicia o daemon.
 - A `master.key` herda a ACL do perfil do usuário no Windows. Proteja-a como protege a
   senha: quem tem a chave, lê os tokens do banco.
 
+### 9.1 Modelo de segurança do daemon
+
+O daemon escuta só em `127.0.0.1`, mas isso por si só não impede que uma página aberta
+no navegador (ou um DNS rebinding) tente falar com ele. Camadas aplicadas em
+`src/server.ts`:
+
+| camada | o que faz |
+|---|---|
+| bind em loopback | `HOST` default `127.0.0.1`; não expõe na rede local |
+| guard de `Host` | requisições com `Host` fora de `127.0.0.1`/`localhost`/`[::1]` (e a porta) recebem `403` — bloqueia DNS rebinding |
+| guard de `Origin`/`Sec-Fetch-Site` | métodos não-GET com origem cruzada recebem `403`; formulários e fetch de outros sites não conseguem disparar mutações |
+| CSP e headers | `Content-Security-Policy` restrita (`default-src 'self'`, sem scripts externos, `frame-ancestors 'none'`), `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: no-referrer`, `Cross-Origin-Opener/Resource-Policy: same-origin`, `Permissions-Policy` sem câmera/mic/localização |
+| download forçado | `/files/download` responde sempre com `Content-Disposition: attachment` e `Content-Security-Policy: sandbox` — um HTML/JS hospedado no Drive não executa no contexto do daemon |
+| erros sem vazamento | handler global devolve `500 genérico` ao cliente e loga o detalhe só no console do daemon |
+| caminhos validados | `normalizePath` rejeita `..`, NUL/controle, segmentos > 255 bytes e caminho > 4096; `encodeURIComponent` em ids da Drive API |
+| LIKE escapado | buscas e `affinity` usam `ESCAPE '\'` — `%` e `_` digitados não viram curinga |
+| uploads | corpo limitado, `mime` sanitizado, temporário com sufixo aleatório (`randomBytes`), nome do arquivo do usuário nunca vira caminho no disco |
+| chave mestra | criada com `O_CREAT|O_EXCL` (`wx`), tamanho exato de 32 bytes validado na leitura |
+| OAuth | PKCE (`S256`), `state` de uso único com TTL, callback só aceita o `state` pendente |
+
+Limitações conhecidas (por design, app local de um usuário):
+
+- Qualquer processo do mesmo usuário do Windows consegue ler `pool.db`/`master.key` e
+  falar com o daemon; a fronteira de segurança é a sessão do sistema operacional.
+- O daemon não tem autenticação própria na API local — a proteção é loopback + guard de
+  Host/Origin. Não exponha a porta via proxy reverso/túnel.
+- O conteúdo dos arquivos permanece sujeito às políticas da conta Google que os hospeda.
+- `GITHUB_TOKEN` (se usado) vive só no ambiente do processo; nunca é gravado no banco.
+
+Vulnerabilidades: veja [SECURITY.md](../SECURITY.md).
+
 ## 10. Solução de problemas
 
 | sintoma | causa provável | correção |
@@ -207,6 +292,8 @@ roda `npm install` se as dependências mudaram, e reinicia o daemon.
 | porta 7331 ocupada | outro daemon | `drive-pool-stop.cmd` ou `PORT` no `.env` |
 | UI não atualiza depois de mexer no código | build não rodado | `npm run web:build` |
 | upload falha com `507` | nenhuma conta tem espaço + reserva | desconecte/adicione contas ou reduza a reserva |
+| `403` vindo do daemon | `Host`/`Origin` fora da allowlist local | acesse por `http://127.0.0.1:7331` (não por IP da LAN ou proxy) |
+| `502` ao excluir/restaurar | Google recusou a chamada (token sem escopo ou arquivo já sumiu) | use `--force`/confirmação para agir só no índice |
 
 ## 11. Desenvolvimento
 
@@ -214,7 +301,12 @@ roda `npm install` se as dependências mudaram, e reinicia o daemon.
 npm run serve        # daemon
 npm run web          # UI em modo dev (vite :5173 com proxy)
 npm run check        # typecheck backend
-npm run check --prefix web    # typecheck UI
-npx tsx scripts/smoke.ts       # testes sem Google (vault, paths, índice)
+npm --prefix web run check     # typecheck UI
+npx tsx scripts/smoke.ts       # testes sem Google (vault, paths, índice, lixeira, rename, folders, LIKE)
 npx tsx scripts/update-smoke.ts # testes do updater (tarball local)
 ```
+
+O smoke cobre: `quotaBar`, `normalizePath` (incluindo rejeição de controle e segmento
+longo), `escapeLike`, cifra do vault, versões do índice, lixeira (`markDeleted` com
+origem, `listTrash`, `trashStats`, `restoreRow`, `purgeRow`), `renameFile`/`freePath`
+(colisão vira `(2)`) e ordenação de `listLargest`.

@@ -53,6 +53,9 @@ export function writeSettings(db: Db, patch: Partial<Settings>): Settings {
     setRaw(db, "reserve_mb", String(n));
   }
   if (patch.autoUpdate !== undefined) {
+    if (typeof patch.autoUpdate !== "boolean") {
+      throw new PoolError(400, "autoUpdate precisa ser true ou false");
+    }
     setRaw(db, "auto_update", patch.autoUpdate ? "1" : "0");
   }
   return readSettings(db);

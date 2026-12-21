@@ -184,8 +184,12 @@ export class Updater {
     await this.#tar(tarball, out);
     const entries = (await readdir(out)).filter((e) => !e.startsWith("."));
     if (entries.length === 0) throw new PoolError(502, "release vazio");
+    const stageRoot = join(out, entries[0]);
+    if (!existsSync(join(stageRoot, "package.json"))) {
+      throw new PoolError(502, "release sem package.json na raiz; tarball inesperado");
+    }
     setRaw(this.#db, "update_staged", version);
-    setRaw(this.#db, "update_stage_dir", join(out, entries[0]));
+    setRaw(this.#db, "update_stage_dir", stageRoot);
   }
 
   async apply(): Promise<{ ok: boolean; restarting: boolean; from: string; to: string }> {
@@ -226,7 +230,9 @@ export class Updater {
     if (depsChanged) await this.#npmInstall();
 
     setRaw(this.#db, "update_staged", "");
+    setRaw(this.#db, "update_stage_dir", "");
     setRaw(this.#db, "update_applied", s.latest);
+    await rm(join(stageRoot, ".."), { recursive: true, force: true }).catch(() => undefined);
     this.#restart();
     return { ok: true, restarting: true, from: s.current, to: s.latest };
   }
@@ -279,7 +285,7 @@ export class Updater {
       this.#log("fora do windows: reinicie o daemon manualmente");
       return;
     }
-    const launcher = join(this.#root, "drive-pool.ps1");
+    const launcher = join(this.#root, "drive-pool.ps1").replaceAll("'", "''");
     const script =
       `Start-Sleep -Seconds 2; ` +
       `$c = Get-NetTCPConnection -LocalPort ${this.#port} -State Listen -ErrorAction SilentlyContinue; ` +

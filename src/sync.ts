@@ -5,7 +5,7 @@
 import { listAccounts } from "./accounts.ts";
 import type { AccountRow, Db, FileRow } from "./db.ts";
 import { PoolError } from "./errors.ts";
-import { insertFile, nextVersion } from "./library.ts";
+import { freePath, insertFile, nextVersion } from "./library.ts";
 import type { OAuthManager } from "./oauth.ts";
 import { getRaw, setRaw } from "./settings.ts";
 
@@ -13,6 +13,7 @@ const API = "https://www.googleapis.com/drive/v3";
 const FOLDER = "application/vnd.google-apps.folder";
 // native Google docs have no binary to download through alt=media
 const SKIP_PREFIXES = ["application/vnd.google-apps."];
+const CONTROL_CHARS = /[\u0000-\u001f\u007f]/g;
 
 interface RemoteFile {
   id: string;
@@ -42,12 +43,20 @@ export interface SyncReport {
 }
 
 function cleanSegment(name: string): string {
-  return name.replaceAll("/", "-").trim() || "_";
+  let seg = name
+    .replace(/[\\/]/g, "-")
+    .replace(CONTROL_CHARS, "")
+    .trim();
+  if (seg.length > 200) seg = seg.slice(0, 200).trim();
+  // a Drive item literally named "." or ".." must not produce an unreachable virtual path
+  if (seg === "" || seg === "." || seg === "..") seg = "_";
+  return seg;
 }
 
 export class SyncEngine {
   readonly #db: Db;
   readonly #oauth: OAuthManager;
+  readonly #active = new Set<number>();
 
   constructor(db: Db, oauth: OAuthManager) {
     this.#db = db;
@@ -64,11 +73,19 @@ export class SyncEngine {
   }
 
   async syncAccount(account: AccountRow, full = false): Promise<SyncReport> {
-    const token = await this.#oauth.accessTokenFor(account);
-    const tokenKey = `sync_token:${account.id}`;
-    const stored = getRaw(this.#db, tokenKey);
-    if (full || !stored) return this.#fullScan(account, token);
-    return this.#incremental(account, token, stored);
+    if (this.#active.has(account.id)) {
+      throw new PoolError(409, `sincronização de ${account.email} já está em andamento`);
+    }
+    this.#active.add(account.id);
+    try {
+      const token = await this.#oauth.accessTokenFor(account);
+      const tokenKey = `sync_token:${account.id}`;
+      const stored = getRaw(this.#db, tokenKey);
+      if (full || !stored) return await this.#fullScan(account, token);
+      return await this.#incremental(account, token, stored);
+    } finally {
+      this.#active.delete(account.id);
+    }
   }
 
   async #getJson<T>(token: string, url: string): Promise<T> {
@@ -153,7 +170,8 @@ export class SyncEngine {
         else if (outcome === "updated") updated++;
       }
 
-      // prune: indexed rows whose remote file no longer exists on this account
+      // prune: active rows whose remote file no longer exists on this account.
+      // source 'drive' so a later restore inside Google Drive resurrects the row.
       const live = new Set(remote.map((f) => f.id));
       const indexed = this.#db
         .prepare("SELECT id, drive_file_id FROM files WHERE account_id = ? AND deleted_at IS NULL")
@@ -161,7 +179,9 @@ export class SyncEngine {
       let removed = 0;
       for (const row of indexed) {
         if (!live.has(row.drive_file_id)) {
-          this.#db.prepare("UPDATE files SET deleted_at = ? WHERE id = ?").run(Date.now(), row.id);
+          this.#db
+            .prepare("UPDATE files SET deleted_at = ?, trash_source = 'drive' WHERE id = ?")
+            .run(Date.now(), row.id);
           removed++;
         }
       }
@@ -281,9 +301,12 @@ export class SyncEngine {
     cache: Map<string, RemoteFile | null>,
   ): Promise<string | null> {
     const segments: string[] = [cleanSegment(f.name)];
+    const seen = new Set<string>([f.id]);
     let parentId = f.parents?.[0];
     let depth = 0;
     while (parentId && depth++ < 100) {
+      if (seen.has(parentId)) break; // cycle
+      seen.add(parentId);
       let parent = cache.get(parentId);
       if (parent === undefined) {
         const res = await fetch(
@@ -304,58 +327,60 @@ export class SyncEngine {
   #markDriveDeleted(accountId: number, driveFileId: string): number {
     const res = this.#db
       .prepare(
-        "UPDATE files SET deleted_at = ? WHERE account_id = ? AND drive_file_id = ? AND deleted_at IS NULL",
+        "UPDATE files SET deleted_at = ?, trash_source = 'drive' WHERE account_id = ? AND drive_file_id = ? AND deleted_at IS NULL",
       )
       .run(Date.now(), accountId, driveFileId);
     return Number(res.changes);
   }
 
-  #freePath(path: string, ownId: number): string {
-    const taken = (candidate: string): boolean =>
-      this.#db
-        .prepare(
-          "SELECT id FROM files WHERE virtual_path = ? AND deleted_at IS NULL AND id != ? LIMIT 1",
-        )
-        .get(candidate, ownId) !== undefined;
-
-    if (!taken(path)) return path;
-    const dot = path.lastIndexOf(".");
-    const slash = path.lastIndexOf("/");
-    const base = dot > slash ? path.slice(0, dot) : path;
-    const ext = dot > slash ? path.slice(dot) : "";
-    for (let i = 2; i < 1000; i++) {
-      const candidate = `${base} (${i})${ext}`;
-      if (!taken(candidate)) return candidate;
-    }
-    return `${base} (${Date.now()})${ext}`;
-  }
-
   #upsert(accountId: number, f: RemoteFile, desiredPath: string): "imported" | "updated" | "skipped" {
     const existing = this.#db
-      .prepare("SELECT * FROM files WHERE account_id = ? AND drive_file_id = ?")
+      .prepare("SELECT * FROM files WHERE account_id = ? AND drive_file_id = ? ORDER BY id DESC LIMIT 1")
       .get(accountId, f.id) as unknown as FileRow | undefined;
     const size = Number(f.size ?? 0);
     const mtime = f.modifiedTime ? Date.parse(f.modifiedTime) : Date.now();
 
     if (existing) {
       if (existing.deleted_at !== null) {
-        const path = this.#freePath(desiredPath, existing.id);
+        // Only a file that disappeared from Drive (deleted there) may come back by itself,
+        // when the operator restores it inside Google Drive. Pool trash and superseded
+        // versions stay where the operator put them.
+        if (existing.trash_source !== "drive") return "skipped";
+        const path = freePath(this.#db, desiredPath, existing.id);
         this.#db
-          .prepare("UPDATE files SET virtual_path = ?, deleted_at = NULL, size = ?, mtime = ? WHERE id = ?")
+          .prepare(
+            "UPDATE files SET virtual_path = ?, deleted_at = NULL, trash_source = NULL, size = ?, mtime = ?, sha256 = '' WHERE id = ?",
+          )
           .run(path, size, mtime, existing.id);
         return "updated";
       }
+      if (existing.path_locked === 1) {
+        // operator renamed/moved it in the pool: keep their path, follow only content metadata
+        if (Number(existing.size) !== size || (existing.mtime ?? 0) !== mtime) {
+          this.#db
+            .prepare("UPDATE files SET size = ?, mtime = ?, sha256 = '' WHERE id = ?")
+            .run(size, mtime, existing.id);
+          return "updated";
+        }
+        return "skipped";
+      }
       if (existing.virtual_path !== desiredPath) {
-        const path = this.#freePath(desiredPath, existing.id);
+        const path = freePath(this.#db, desiredPath, existing.id);
         this.#db
-          .prepare("UPDATE files SET virtual_path = ?, size = ?, mtime = ? WHERE id = ?")
+          .prepare("UPDATE files SET virtual_path = ?, size = ?, mtime = ?, sha256 = '' WHERE id = ?")
           .run(path, size, mtime, existing.id);
+        return "updated";
+      }
+      if (Number(existing.size) !== size || (existing.mtime ?? 0) !== mtime) {
+        this.#db
+          .prepare("UPDATE files SET size = ?, mtime = ?, sha256 = '' WHERE id = ?")
+          .run(size, mtime, existing.id);
         return "updated";
       }
       return "skipped";
     }
 
-    const path = this.#freePath(desiredPath, -1);
+    const path = freePath(this.#db, desiredPath, -1);
     insertFile(this.#db, {
       virtualPath: path,
       accountId,

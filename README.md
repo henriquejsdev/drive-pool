@@ -9,7 +9,27 @@ política de alocação, leituras resolvem de qualquer conta, transparente.
 - UI web servida pelo próprio daemon em `http://127.0.0.1:7331`
 - launcher de Windows (atalho + janela de app)
 
-Manual completo: [docs/MANUAL.md](docs/MANUAL.md).
+Manual completo: [docs/MANUAL.md](docs/MANUAL.md). Segurança: [SECURITY.md](SECURITY.md).
+
+## O que dá para fazer
+
+- **Namespace unificado** — pastas virtuais (inclusive vazias), grade/lista, busca,
+  filtro por conta, drag-drop, fila de upload, download, renomear/mover, criar/renomear/
+  apagar pasta.
+- **Armazenamento** — quota somada, cartão por conta e **maiores arquivos** com filtro
+  por **Todos** ou por e-mail conectado, top N configurável e ação de mandar para a lixeira.
+- **Lixeira** — arquivos excluídos pelo pool, pela lixeira do Google ou versões antigas;
+  restaurar (desfaz o `trashed` no Drive), excluir de vez (`DELETE` permanente) e esvaziar.
+- **Sincronização** — importa o que já existia nos Drives (varredura completa + incremental
+  via `changes.list`), com cursor por conta.
+- **Alocação** — `most_free`, `round_robin` ou `affinity`, com reserva por conta.
+- **Customização** — 8 paletas, tema personalizado (fundo/painel/texto derivados), cor
+  principal, densidade, fonte, tamanho, raio, largura da sidebar, grade, reduzir animações,
+  pt-BR/English.
+- **Segurança** — refresh tokens em AES-256-GCM, PKCE, guard de Host/Origin, CSP restrita,
+  download sempre como anexo, validação de caminhos e LIKE escapado (detalhes no
+  [SECURITY.md](SECURITY.md)).
+- **Updater** — releases do GitHub (repo privado com `GITHUB_TOKEN` no ambiente).
 
 ## Setup rápido
 
@@ -44,12 +64,16 @@ O atalho `drive-pool` sobe o daemon escondido se preciso e abre a UI em janela d
 | OAuth PKCE + refresh token cifrado (AES-256-GCM) | `src/oauth.ts`, `src/vault.ts` |
 | quota por conta (`about.get`) com cache | `src/quota.ts` |
 | alocação (política configurável) | `src/router.ts` |
-| upload resumable em chunks de 8 MB | `src/drive.ts` |
-| índice do namespace | `src/library.ts` |
+| upload resumable em chunks de 8 MB, lixeira e exclusão permanente no Drive | `src/drive.ts` |
+| índice do namespace, lixeira, pastas, maiores arquivos | `src/library.ts` |
+| sync completo + incremental (`changes.list`) | `src/sync.ts` |
+| segurança do daemon (Host/Origin, CSP, erros) | `src/server.ts` |
+| validação de caminhos, escape de LIKE, formatação | `src/util.ts` |
 | configurações persistidas | `src/settings.ts` |
 | updater (GitHub releases) | `src/updater.ts` |
 | daemon HTTP | `src/server.ts` |
-| UI web | `web/` |
+| UI web (React + Vite) | `web/` |
+| política de segurança e modelo de ameaças | `SECURITY.md` |
 
 `web/dist` fica versionado de propósito: o updater copia a UI junto com o backend.
 

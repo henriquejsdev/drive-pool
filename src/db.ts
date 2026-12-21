@@ -29,12 +29,22 @@ export interface FileRow {
   mtime: number | null;
   created_at: number;
   deleted_at: number | null;
+  /** why the row is in the trash: "pool" | "version" | "drive" | null (active) */
+  trash_source: string | null;
+  /** 1 when the operator renamed/moved it in the pool; sync stops following the Drive name */
+  path_locked: number;
+}
+
+export interface FolderRow {
+  virtual_path: string;
+  created_at: number;
 }
 
 export type Db = DatabaseSync;
 
 const SCHEMA = `
 PRAGMA journal_mode = WAL;
+PRAGMA busy_timeout = 5000;
 PRAGMA foreign_keys = ON;
 
 CREATE TABLE IF NOT EXISTS accounts (
@@ -61,11 +71,19 @@ CREATE TABLE IF NOT EXISTS files (
   version       INTEGER NOT NULL DEFAULT 1,
   mtime         INTEGER,
   created_at    INTEGER NOT NULL,
-  deleted_at    INTEGER
+  deleted_at    INTEGER,
+  trash_source  TEXT,
+  path_locked   INTEGER NOT NULL DEFAULT 0
 );
 CREATE INDEX IF NOT EXISTS idx_files_path ON files(virtual_path);
 CREATE INDEX IF NOT EXISTS idx_files_account ON files(account_id);
 CREATE INDEX IF NOT EXISTS idx_files_drive ON files(account_id, drive_file_id);
+CREATE INDEX IF NOT EXISTS idx_files_deleted ON files(deleted_at);
+
+CREATE TABLE IF NOT EXISTS folders (
+  virtual_path TEXT PRIMARY KEY,
+  created_at   INTEGER NOT NULL
+);
 
 CREATE TABLE IF NOT EXISTS ops_log (
   id         INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -81,8 +99,18 @@ CREATE TABLE IF NOT EXISTS settings (
 );
 `;
 
+/** Add a column to an existing table when upgrading an older pool.db. */
+function ensureColumn(db: Db, table: string, column: string, ddl: string): void {
+  const cols = db.prepare(`PRAGMA table_info(${table})`).all() as unknown as { name: string }[];
+  if (!cols.some((c) => c.name === column)) {
+    db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${ddl}`);
+  }
+}
+
 export function openDb(cfg: Config): Db {
   const db = new DatabaseSync(cfg.dbPath);
   db.exec(SCHEMA);
+  ensureColumn(db, "files", "trash_source", "TEXT");
+  ensureColumn(db, "files", "path_locked", "INTEGER NOT NULL DEFAULT 0");
   return db;
 }

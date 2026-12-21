@@ -7,7 +7,7 @@ import type { AccountRow, Db } from "./db.ts";
 import { PoolError } from "./errors.ts";
 import type { QuotaOracle } from "./quota.ts";
 import { getRaw, readSettings, setRaw } from "./settings.ts";
-import { dirnameOf } from "./util.ts";
+import { dirnameOf, escapeLike } from "./util.ts";
 
 export interface Placement {
   account: AccountRow;
@@ -74,9 +74,9 @@ export class PlacementEngine {
                 .all()
             : this.#db
                 .prepare(
-                  "SELECT account_id, COUNT(*) AS n FROM files WHERE deleted_at IS NULL AND virtual_path LIKE ? || '/%' GROUP BY account_id",
+                  "SELECT account_id, COUNT(*) AS n FROM files WHERE deleted_at IS NULL AND virtual_path LIKE ? ESCAPE '\\' GROUP BY account_id",
                 )
-                .all(folder)
+                .all(`${escapeLike(folder)}/%`)
         ) as { account_id: number; n: number }[];
         const counts = new Map(rows.map((r) => [Number(r.account_id), Number(r.n)]));
         const scored = [...eligible].sort(

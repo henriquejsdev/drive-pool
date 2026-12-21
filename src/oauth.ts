@@ -14,6 +14,11 @@ interface PendingAuth {
   createdAt: number;
 }
 
+interface CachedToken {
+  token: string;
+  expiresAt: number;
+}
+
 export interface ConnectedIdentity {
   email: string;
   displayName: string | null;
@@ -25,6 +30,7 @@ export class OAuthManager {
   readonly #cfg: Config;
   readonly #vault: Vault;
   readonly #pending = new Map<string, PendingAuth>();
+  readonly #tokens = new Map<number, CachedToken>();
 
   constructor(cfg: Config, vault: Vault) {
     this.#cfg = cfg;
@@ -49,6 +55,12 @@ export class OAuthManager {
     const challenge = createHash("sha256").update(verifier).digest("base64url");
     for (const [key, value] of this.#pending) {
       if (Date.now() - value.createdAt > 10 * 60_000) this.#pending.delete(key);
+    }
+    // cap pending flows so a spammed connect button cannot grow the map forever
+    while (this.#pending.size >= 32) {
+      const oldest = this.#pending.keys().next().value;
+      if (oldest === undefined) break;
+      this.#pending.delete(oldest);
     }
     this.#pending.set(state, { verifier, createdAt: Date.now() });
     return client.generateAuthUrl({
@@ -99,11 +111,34 @@ export class OAuthManager {
   }
 
   async accessTokenFor(account: AccountRow): Promise<string> {
+    const cached = this.#tokens.get(account.id);
+    if (cached && cached.expiresAt - Date.now() > 60_000) return cached.token;
+
     const client = this.#client();
     client.setCredentials({ refresh_token: this.#vault.open(account.refresh_token_enc) });
-    const { token } = await client.getAccessToken();
-    if (!token) throw new PoolError(502, `conta ${account.email}: sem access token`);
-    return token;
+    try {
+      const { token } = await client.getAccessToken();
+      if (!token) throw new PoolError(502, `conta ${account.email}: sem access token`);
+      // google-auth-library exposes the expiry in ms; refresh a bit early
+      const expiresAt =
+        typeof client.credentials.expiry_date === "number"
+          ? client.credentials.expiry_date
+          : Date.now() + 5 * 60_000;
+      this.#tokens.set(account.id, { token, expiresAt });
+      return token;
+    } catch (err) {
+      if (err instanceof PoolError) throw err;
+      const msg = err instanceof Error ? err.message : String(err);
+      if (msg.includes("invalid_grant")) {
+        this.#tokens.delete(account.id);
+        throw new PoolError(401, `conta ${account.email} precisa reconectar (invalid_grant)`);
+      }
+      throw new PoolError(502, `token de ${account.email}: ${msg.slice(0, 300)}`);
+    }
+  }
+
+  invalidate(accountId: number): void {
+    this.#tokens.delete(accountId);
   }
 
   seal(refreshToken: string): string {

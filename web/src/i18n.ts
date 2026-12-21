@@ -137,6 +137,91 @@ const STRINGS = {
     pt: "importa o que já existia nos Drives conectados",
     en: "imports what already lived in the connected Drives",
   },
+
+  // trash
+  trashNav: { pt: "Lixeira", en: "Trash" },
+  trashEmpty: { pt: "a lixeira está vazia", en: "the trash is empty" },
+  trashEmptyHint: {
+    pt: "arquivos apagados ficam aqui antes de sumir de vez do Google Drive.",
+    en: "deleted files land here before they are gone for good from Google Drive.",
+  },
+  restore: { pt: "restaurar", en: "restore" },
+  restoreDone: { pt: "restaurado: {path}", en: "restored: {path}" },
+  restoreRenamed: {
+    pt: "restaurado como {path} — o caminho original estava ocupado",
+    en: "restored as {path} — the original path was taken",
+  },
+  purge: { pt: "excluir de vez", en: "delete forever" },
+  purgeConfirm: {
+    pt: "excluir de vez do Google Drive e do pool?\n\n{path}\n\nisso não tem volta.",
+    en: "delete forever from Google Drive and the pool?\n\n{path}\n\nthis cannot be undone.",
+  },
+  emptyTrash: { pt: "esvaziar lixeira", en: "empty trash" },
+  emptyTrashConfirm: {
+    pt: "esvaziar a lixeira de vez?\n\n{n} arquivo(s), {size} — apaga do Google Drive também e não tem volta.",
+    en: "empty the trash for good?\n\n{n} file(s), {size} — also deletes from Google Drive and cannot be undone.",
+  },
+  emptyTrashDone: {
+    pt: "{n} excluído(s) de vez · {failed} falha(s)",
+    en: "{n} permanently deleted · {failed} failed",
+  },
+  trashSourcePool: { pt: "apagado no pool", en: "deleted in pool" },
+  trashSourceDrive: { pt: "apagado no Drive", en: "deleted in Drive" },
+  trashSourceVersion: { pt: "versão antiga", en: "old version" },
+  deletedCol: { pt: "Apagado em", en: "Deleted" },
+  sourceCol: { pt: "Origem", en: "Source" },
+  trashSummary: { pt: "{n} arquivo(s) · {size} na lixeira", en: "{n} file(s) · {size} in trash" },
+
+  // storage / largest files
+  largestFiles: { pt: "maiores arquivos", en: "largest files" },
+  largestHint: {
+    pt: "os arquivos que mais ocupam espaço no índice do pool",
+    en: "the files taking up the most space in the pool index",
+  },
+  allOption: { pt: "Todos", en: "All" },
+  noFilesIndexed: { pt: "nenhum arquivo no índice ainda", en: "no files indexed yet" },
+  loading: { pt: "carregando…", en: "loading…" },
+  rankCol: { pt: "#", en: "#" },
+  shareOfLargest: { pt: "peso", en: "share" },
+
+  // rename / move / folders
+  rename: { pt: "renomear / mover", en: "rename / move" },
+  renamePrompt: {
+    pt: "novo caminho para o arquivo (ou só o novo nome):",
+    en: "new path for the file (or just the new name):",
+  },
+  renameDone: { pt: "movido para {path}", en: "moved to {path}" },
+  folderRename: { pt: "renomear pasta", en: "rename folder" },
+  folderRenamePrompt: { pt: "novo caminho da pasta:", en: "new folder path:" },
+  folderDelete: { pt: "excluir pasta", en: "delete folder" },
+  folderDeleteConfirm: { pt: "excluir a pasta vazia?\n\n{path}", en: "delete the empty folder?\n\n{path}" },
+  folderRenameDone: { pt: "pasta movida para {path}", en: "folder moved to {path}" },
+  openFolder: { pt: "abrir", en: "open" },
+
+  // customization
+  layout: { pt: "layout e tipografia", en: "layout & typography" },
+  density: { pt: "densidade", en: "density" },
+  densityCompact: { pt: "compacta", en: "compact" },
+  densityCozy: { pt: "confortável", en: "cozy" },
+  densityComfortable: { pt: "espaçosa", en: "comfortable" },
+  cornerRadius: { pt: "arredondamento dos cantos", en: "corner radius" },
+  fontSize: { pt: "tamanho da fonte", en: "font size" },
+  fontFamily: { pt: "família da fonte", en: "font family" },
+  fontSystem: { pt: "sistema", en: "system" },
+  fontMono: { pt: "monoespaçada", en: "monospace" },
+  fontSerif: { pt: "serifada", en: "serif" },
+  sidebarWidth: { pt: "largura da barra lateral", en: "sidebar width" },
+  gridSize: { pt: "tamanho dos cards", en: "grid card size" },
+  reduceMotion: { pt: "reduzir animações", en: "reduce motion" },
+  panelColor: { pt: "cor dos painéis", en: "panel color" },
+  textColor: { pt: "cor do texto", en: "text color" },
+  palettes: { pt: "paletas prontas", en: "ready-made palettes" },
+  resetAppearance: { pt: "restaurar padrão", en: "reset to defaults" },
+  appearanceHint: {
+    pt: "essas preferências ficam só neste navegador.",
+    en: "these preferences stay in this browser only.",
+  },
+  px: { pt: "{n} px", en: "{n} px" },
 } satisfies Record<string, Record<Lang, string>>;
 
 export type StringKey = keyof typeof STRINGS;

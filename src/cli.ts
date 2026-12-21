@@ -27,6 +27,16 @@ interface FileView {
   account: string;
   driveFileId: string;
   createdAt: number;
+  modifiedAt?: number;
+}
+
+interface TrashView {
+  id: number;
+  path: string;
+  size: number;
+  account: string;
+  deletedAt: number;
+  source: string | null;
 }
 
 const MIME: Record<string, string> = {
@@ -64,6 +74,18 @@ async function api(path: string, init?: RequestInit): Promise<Response> {
   return res;
 }
 
+function jsonBody(method: string, payload: unknown): RequestInit {
+  return {
+    method,
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(payload),
+  };
+}
+
+function fmtDate(ms: number): string {
+  return new Date(ms).toLocaleString("pt-BR", { dateStyle: "short", timeStyle: "short" });
+}
+
 const USAGE = `poolctl (drive-pool) — daemon: npm run serve
 
   connect                        conecta uma conta Google (abre o navegador)
@@ -72,7 +94,14 @@ const USAGE = `poolctl (drive-pool) — daemon: npm run serve
   ls [prefixo]                   lista o namespace unificado
   put <arquivo-local> [path]      sobe um arquivo (default: /<nome>)
   get <path> [-o destino]         baixa um arquivo do pool
-  rm <path> [--force]            apaga um arquivo (--force só remove do índice)
+  rm <path> [--force]            move um arquivo para a lixeira (--force só no índice)
+  mv <origem> <destino>          renomeia/move um arquivo no namespace virtual
+  mkdir <pasta>                  cria uma pasta virtual (mesmo vazia)
+  largest [--account email] [n]  maiores arquivos do pool (default 50)
+  trash [--account email]        lista a lixeira
+  restore <path> [--force]       restaura da lixeira (--force só no índice)
+  purge <path> [--force]         exclui de vez da lixeira e do Drive
+  empty-trash [--account email]  esvazia a lixeira de vez
   disconnect <email> [--force]    desconecta uma conta
   settings [chave valor]         lê/grava configurações (placementPolicy, reserveMb, autoUpdate)
   sync [--full] [--account email] importa o que já está nos Drives conectados
@@ -119,7 +148,18 @@ async function main(): Promise<void> {
       const prefix = rest[0] ?? "/";
       const res = await api(`/files?prefix=${encodeURIComponent(prefix)}`);
       const rows = (await res.json()) as FileView[];
-      if (rows.length === 0) {
+      const fRes = await api("/folders");
+      const folders = ((await fRes.json()) as { folders: { path: string }[] }).folders;
+      const base = prefix === "/" ? "/" : prefix.replace(/\/+$/, "") + "/";
+      const seen = new Set<string>();
+      for (const folder of folders) {
+        if (!folder.path.startsWith(base)) continue;
+        const seg = folder.path.slice(base.length).split("/")[0];
+        if (!seg || seen.has(seg)) continue;
+        seen.add(seg);
+        console.log(`${"".padStart(9)}  dir   ${"".padEnd(28)}  ${base}${seg}/`);
+      }
+      if (rows.length === 0 && seen.size === 0) {
         console.log("vazio");
         break;
       }
@@ -174,7 +214,110 @@ async function main(): Promise<void> {
       const force = rest.includes("--force") ? "&force=1" : "";
       const res = await api(`/files?path=${encodeURIComponent(virtual)}${force}`, { method: "DELETE" });
       const body = (await res.json()) as { removed: string; version: number };
-      console.log(`removido: ${body.removed} (v${body.version})`);
+      console.log(`na lixeira: ${body.removed} (v${body.version})`);
+      break;
+    }
+
+    case "mv": {
+      const [from, to] = rest;
+      if (!from || !to) fail("uso: mv <origem> <destino>");
+      const res = await api("/files/move", jsonBody("POST", { from, to }));
+      const body = (await res.json()) as { from: string; to: string };
+      console.log(`movido: ${body.from} → ${body.to}`);
+      break;
+    }
+
+    case "mkdir": {
+      const path = rest[0];
+      if (!path) fail("uso: mkdir <pasta>");
+      const res = await api("/folders", jsonBody("POST", { path }));
+      const body = (await res.json()) as { path: string };
+      console.log(`pasta criada: ${body.path}`);
+      break;
+    }
+
+    case "largest": {
+      const accIdx = rest.indexOf("--account");
+      const account = accIdx >= 0 ? rest[accIdx + 1] : undefined;
+      const positional = rest.filter((r, i) => !r.startsWith("--") && i !== accIdx + 1);
+      const limit = Number(positional[0] ?? 50) || 50;
+      const qs = new URLSearchParams({ limit: String(limit) });
+      if (account) qs.set("account", account);
+      const res = await api(`/files/largest?${qs.toString()}`);
+      const rows = (await res.json()) as FileView[];
+      if (rows.length === 0) {
+        console.log("vazio");
+        break;
+      }
+      for (const f of rows) {
+        console.log(
+          `${formatBytes(f.size).padStart(9)}  ${f.account.padEnd(28)}  ${f.path}`,
+        );
+      }
+      break;
+    }
+
+    case "trash": {
+      const accIdx = rest.indexOf("--account");
+      const account = accIdx >= 0 ? rest[accIdx + 1] : undefined;
+      const res = await api(`/trash${account ? `?account=${encodeURIComponent(account)}` : ""}`);
+      const rows = (await res.json()) as TrashView[];
+      if (rows.length === 0) {
+        console.log("lixeira vazia");
+        break;
+      }
+      for (const f of rows) {
+        console.log(
+          `${formatBytes(f.size).padStart(9)}  ${fmtDate(f.deletedAt).padEnd(18)}  ${f.account.padEnd(28)}  ${f.path}  [${f.source ?? "?"}]`,
+        );
+      }
+      break;
+    }
+
+    case "restore": {
+      const path = rest[0];
+      if (!path) fail("uso: restore <path> [--force]");
+      const force = rest.includes("--force");
+      const res = await api("/trash/restore", jsonBody("POST", { path, force }));
+      const body = (await res.json()) as {
+        restored: string;
+        originalPath: string;
+        renamed: boolean;
+        warning: string | null;
+      };
+      console.log(
+        body.renamed
+          ? `restaurado como ${body.restored} (o caminho original ${body.originalPath} estava ocupado)`
+          : `restaurado: ${body.restored}`,
+      );
+      if (body.warning) console.log(`aviso: ${body.warning}`);
+      break;
+    }
+
+    case "purge": {
+      const path = rest[0];
+      if (!path) fail("uso: purge <path> [--force]");
+      const force = rest.includes("--force");
+      const res = await api("/trash/purge", jsonBody("POST", { path, force }));
+      const body = (await res.json()) as { purged: string };
+      console.log(`excluído de vez: ${body.purged}`);
+      break;
+    }
+
+    case "empty-trash": {
+      const accIdx = rest.indexOf("--account");
+      const account = accIdx >= 0 ? rest[accIdx + 1] : undefined;
+      const res = await api(
+        `/trash${account ? `?account=${encodeURIComponent(account)}` : ""}`,
+        { method: "DELETE" },
+      );
+      const body = (await res.json()) as {
+        purged: number;
+        failed: number;
+        failures: { path: string; error: string }[];
+      };
+      console.log(`lixeira esvaziada: ${body.purged} excluído(s) de vez · ${body.failed} falha(s)`);
+      for (const f of body.failures) console.log(`  falhou: ${f.path} — ${f.error}`);
       break;
     }
 
@@ -202,11 +345,7 @@ async function main(): Promise<void> {
       if (!key || value === undefined) fail("uso: settings [chave valor]  (placementPolicy | reserveMb | autoUpdate)");
       const coerced = key === "reserveMb" ? Number(value) : key === "autoUpdate" ? value === "true" : value;
       const body: Record<string, unknown> = { [key]: coerced };
-      const res = await api("/settings", {
-        method: "PUT",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify(body),
-      });
+      const res = await api("/settings", jsonBody("PUT", body));
       console.log(JSON.stringify(await res.json(), null, 2));
       break;
     }
@@ -219,11 +358,7 @@ async function main(): Promise<void> {
       if (full) qs.set("full", "1");
       if (account) qs.set("account", account);
       console.log("sincronizando… conta grande demora; isso varre o Drive inteiro");
-      const res = await api(`/sync?${qs.toString()}`, {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: "{}",
-      });
+      const res = await api(`/sync?${qs.toString()}`, jsonBody("POST", {}));
       const reports = (await res.json()) as {
         account: string;
         mode: string;
