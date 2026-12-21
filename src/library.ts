@@ -30,6 +30,7 @@ export function insertFile(
     sha256: string;
     mime: string;
     version: number;
+    mtime?: number;
   },
 ): FileRow {
   const res = db
@@ -45,7 +46,7 @@ export function insertFile(
       input.sha256,
       input.mime,
       input.version,
-      Date.now(),
+      input.mtime ?? Date.now(),
       Date.now(),
     );
   return db.prepare("SELECT * FROM files WHERE id = ?").get(Number(res.lastInsertRowid)) as unknown as FileRow;

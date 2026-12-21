@@ -9,6 +9,7 @@ import {
   disconnectAccount,
   listAccounts,
   listFiles,
+  syncNow,
 } from "./api.ts";
 import { BugReportView } from "./components/BugReportView.tsx";
 import { DriveView } from "./components/DriveView.tsx";
@@ -232,6 +233,12 @@ export default function App() {
                 onDisconnect={disconnect}
                 onRefresh={() => void refreshAccounts(true)}
                 onConnect={connect}
+                onSync={async () => {
+                  const reports = await syncNow(false);
+                  void refreshFiles();
+                  void refreshAccounts();
+                  return reports;
+                }}
               />
             )}
             {view === "settings" && <SettingsView prefs={prefs} setPrefs={setPrefs} />}

@@ -142,6 +142,25 @@ export function applyUpdate(): Promise<{ ok: boolean; restarting: boolean; from:
   });
 }
 
+export interface SyncReport {
+  account: string;
+  mode: string;
+  scanned: number;
+  imported: number;
+  updated: number;
+  removed: number;
+  skipped: number;
+  foldersRescanned: number;
+}
+
+export function syncNow(full = false): Promise<SyncReport[]> {
+  return call(`/sync?full=${full ? "1" : "0"}`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: "{}",
+  });
+}
+
 export function downloadUrl(path: string): string {
   return `/files/download?path=${encodeURIComponent(path)}`;
 }

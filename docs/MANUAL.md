@@ -93,6 +93,25 @@ sem o Drive, a conta fica inútil: o pool a marca como `reauth`).
 
 Repita por conta. Reconectar o mesmo e-mail só atualiza o token, não duplica.
 
+### 4.1 Importando o que já existe no Drive
+
+O pool começa vazio: ele só enxerga o que passou por ele. Para trazer os arquivos que já estavam nas contas:
+
+```powershell
+npm run cli -- sync                  # primeira vez varre tudo; depois aplica só mudanças
+npm run cli -- sync --full           # força varredura completa
+npm run cli -- sync --account you@gmail.com
+```
+
+Na UI: **Armazenamento → sincronizar**.
+
+- A primeira sincronização faz varredura completa e guarda um cursor (`changes.list`); as seguintes aplicam apenas as mudanças.
+- Renomear/mover uma pasta não gera evento de mudança para os filhos; quando uma pasta muda, a conta inteira é revarrida.
+- Google Docs/Sheets/Slides nativos ficam de fora (não há binário para baixar via `alt=media`).
+- Nome igual em contas diferentes vira `nome (2).ext` em vez de esconder um dos arquivos.
+- Pastas vazias não aparecem: pastas são derivadas dos caminhos dos arquivos.
+- O que foi apagado no Drive enquanto o daemon estava parado some do índice na próxima varredura completa.
+
 ## 5. Usando a UI
 
 `http://127.0.0.1:7331` (ou o atalho). Três abas:

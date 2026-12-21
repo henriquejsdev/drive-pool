@@ -1,5 +1,6 @@
 // language: TypeScript, file: web/src/components/StorageView.tsx
-import { type Account, formatBytes } from "../api.ts";
+import { useState } from "react";
+import { type Account, type SyncReport, formatBytes } from "../api.ts";
 import { useT } from "../i18n.ts";
 import { Icon } from "./Icon.tsx";
 
@@ -8,16 +9,32 @@ interface Props {
   onDisconnect: (account: Account) => void;
   onRefresh: () => void;
   onConnect: () => void;
+  onSync: () => Promise<SyncReport[]>;
 }
 
 function pct(used: number, limit: number): number {
   return limit > 0 ? Math.min(100, (used / limit) * 100) : 0;
 }
 
-export function StorageView({ accounts, onDisconnect, onRefresh, onConnect }: Props) {
+export function StorageView({ accounts, onDisconnect, onRefresh, onConnect, onSync }: Props) {
   const t = useT();
   const totalLimit = accounts.reduce((s, a) => s + a.quota.limit, 0);
   const totalUsed = accounts.reduce((s, a) => s + a.quota.used, 0);
+  const [reports, setReports] = useState<SyncReport[] | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const runSync = async () => {
+    setBusy(true);
+    setError(null);
+    try {
+      setReports(await onSync());
+    } catch (err) {
+      setError(String(err));
+    } finally {
+      setBusy(false);
+    }
+  };
 
   return (
     <div className="view">
@@ -27,11 +44,31 @@ export function StorageView({ accounts, onDisconnect, onRefresh, onConnect }: Pr
           <button className="btn ghost" onClick={onRefresh}>
             <Icon name="clock" /> {t("refresh")}
           </button>
+          <button className="btn ghost" disabled={busy} onClick={() => void runSync()} title={t("syncHint")}>
+            <Icon name="database" /> {busy ? t("syncing") : t("sync")}
+          </button>
           <button className="btn" onClick={onConnect}>
             <Icon name="plus" /> {t("connectAccount")}
           </button>
         </div>
       </div>
+
+      {error && <div className="banner error">{error}</div>}
+
+      {reports && (
+        <section className="card">
+          <h3>{t("sync")}</h3>
+          {reports.map((r) => (
+            <div key={r.account} className="kv">
+              <span>{r.account}</span>
+              <span className="muted">
+                {t("syncImported", { n: r.imported })} · {t("syncUpdated", { n: r.updated })} ·{" "}
+                {t("syncRemoved", { n: r.removed })}
+              </span>
+            </div>
+          ))}
+        </section>
+      )}
 
       <section className="card">
         <div className="storage-total">

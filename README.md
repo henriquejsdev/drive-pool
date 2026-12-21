@@ -25,6 +25,9 @@ OAuth client: Google Cloud Console → ative a Drive API → OAuth consent scree
 `drive` e `userinfo.email`, publique o app) → Create credentials → OAuth client ID →
 Desktop app. Detalhes e armadilhas no manual.
 
+Depois de conectar as contas, `npm run cli -- sync` (ou **Armazenamento → sincronizar** na
+UI) importa o que já existia nos Drives; a partir daí a sincronização é incremental.
+
 ## Atalho de app (Windows)
 
 ```powershell

@@ -65,6 +65,7 @@ CREATE TABLE IF NOT EXISTS files (
 );
 CREATE INDEX IF NOT EXISTS idx_files_path ON files(virtual_path);
 CREATE INDEX IF NOT EXISTS idx_files_account ON files(account_id);
+CREATE INDEX IF NOT EXISTS idx_files_drive ON files(account_id, drive_file_id);
 
 CREATE TABLE IF NOT EXISTS ops_log (
   id         INTEGER PRIMARY KEY AUTOINCREMENT,

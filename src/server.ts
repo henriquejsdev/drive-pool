@@ -33,6 +33,7 @@ import { OAuthManager } from "./oauth.ts";
 import { QuotaOracle } from "./quota.ts";
 import { PlacementEngine } from "./router.ts";
 import { type PlacementPolicy, readSettings, writeSettings } from "./settings.ts";
+import { SyncEngine } from "./sync.ts";
 import { formatBytes, normalizePath } from "./util.ts";
 import { Vault } from "./vault.ts";
 import { Updater } from "./updater.ts";
@@ -45,6 +46,7 @@ const oauth = new OAuthManager(cfg, vault);
 const quota = new QuotaOracle(db, oauth, cfg);
 const placement = new PlacementEngine(db, quota);
 const updater = new Updater(db, process.cwd(), cfg.port);
+const syncEngine = new SyncEngine(db, oauth);
 
 const app = Fastify({ logger: { level: "info" } });
 
@@ -205,6 +207,17 @@ app.get("/update", async () => updater.state());
 app.post("/update/check", async () => updater.check());
 
 app.post("/update/apply", async () => updater.apply());
+
+app.post("/sync", async (req) => {
+  const q = req.query as Record<string, string>;
+  const full = q.full === "1";
+  if (q.account) {
+    const account = listAccounts(db).find((a) => a.email === q.account);
+    if (!account) throw new PoolError(404, `conta não encontrada: ${q.account}`);
+    return [await syncEngine.syncAccount(account, full)];
+  }
+  return syncEngine.syncAll(full);
+});
 
 app.get("/files", async (req) => {
   const q = req.query as Record<string, string>;

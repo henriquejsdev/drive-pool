@@ -75,6 +75,7 @@ const USAGE = `poolctl (drive-pool) — daemon: npm run serve
   rm <path> [--force]            apaga um arquivo (--force só remove do índice)
   disconnect <email> [--force]    desconecta uma conta
   settings [chave valor]         lê/grava configurações (placementPolicy, reserveMb, autoUpdate)
+  sync [--full] [--account email] importa o que já está nos Drives conectados
   status                         estado do daemon
 `;
 
@@ -207,6 +208,36 @@ async function main(): Promise<void> {
         body: JSON.stringify(body),
       });
       console.log(JSON.stringify(await res.json(), null, 2));
+      break;
+    }
+
+    case "sync": {
+      const full = rest.includes("--full");
+      const accIdx = rest.indexOf("--account");
+      const account = accIdx >= 0 ? rest[accIdx + 1] : undefined;
+      const qs = new URLSearchParams();
+      if (full) qs.set("full", "1");
+      if (account) qs.set("account", account);
+      console.log("sincronizando… conta grande demora; isso varre o Drive inteiro");
+      const res = await api(`/sync?${qs.toString()}`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: "{}",
+      });
+      const reports = (await res.json()) as {
+        account: string;
+        mode: string;
+        scanned: number;
+        imported: number;
+        updated: number;
+        removed: number;
+        skipped: number;
+      }[];
+      for (const r of reports) {
+        console.log(
+          `${r.account}: ${r.mode} · ${r.scanned} vistos · ${r.imported} importados · ${r.updated} atualizados · ${r.removed} removidos · ${r.skipped} ignorados`,
+        );
+      }
       break;
     }
 

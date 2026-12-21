@@ -128,6 +128,15 @@ const STRINGS = {
   filesOnAccount: { pt: "{n} arquivo(s) · {size}", en: "{n} file(s) · {size}" },
   storageTotal: { pt: "capacidade do pool", en: "pool capacity" },
   openItem: { pt: "abrir", en: "open" },
+  sync: { pt: "sincronizar", en: "sync" },
+  syncing: { pt: "sincronizando…", en: "syncing…" },
+  syncImported: { pt: "{n} importados", en: "{n} imported" },
+  syncUpdated: { pt: "{n} atualizados", en: "{n} updated" },
+  syncRemoved: { pt: "{n} removidos", en: "{n} removed" },
+  syncHint: {
+    pt: "importa o que já existia nos Drives conectados",
+    en: "imports what already lived in the connected Drives",
+  },
 } satisfies Record<string, Record<Lang, string>>;
 
 export type StringKey = keyof typeof STRINGS;
