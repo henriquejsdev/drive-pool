@@ -1,0 +1,10 @@
+node_modules/
+.env
+data/
+logs/
+*.log
+.backup/
+*.db
+*.db-wal
+*.db-shm
+master.key

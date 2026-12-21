@@ -1,0 +1,31 @@
+{
+  "name": "drive-pool",
+  "version": "0.1.0",
+  "description": "Soma vários Google Drives num namespace só: daemon local, CLI e UI web.",
+  "private": true,
+  "type": "module",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/henriquejsdev/drive-pool.git"
+  },
+  "engines": {
+    "node": ">=22.5"
+  },
+  "scripts": {
+    "serve": "tsx src/server.ts",
+    "cli": "tsx src/cli.ts",
+    "check": "tsc --noEmit",
+    "web": "npm --prefix web run dev",
+    "web:build": "npm --prefix web run build"
+  },
+  "dependencies": {
+    "@fastify/static": "^11.0.0",
+    "fastify": "^5.12.10",
+    "google-auth-library": "^11.4.1"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.12",
+    "tsx": "^4.23.16",
+    "typescript": "^7.1.2"
+  }
+}
