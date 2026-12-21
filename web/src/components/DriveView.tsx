@@ -1,7 +1,7 @@
 // language: TypeScript, file: web/src/components/DriveView.tsx
 // folders are virtual (derived from file paths + explicit empty folders), so browsing is
 // pure client-side; renames and deletes hit the daemon
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   type Account,
   type FileEntry,
@@ -10,10 +10,118 @@ import {
   previewUrl,
   thumbUrl,
 } from "../api.ts";
-import { canPreview, canThumb, fileType } from "../filetypes.ts";
-import { useLang, useT } from "../i18n.ts";
+import { type FileKind, canPreview, canThumb, fileType } from "../filetypes.ts";
+import { type StringKey, useLang, useT } from "../i18n.ts";
+import {
+  effectiveDate,
+  highlightParts,
+  indexFiles,
+  isEmptyQuery,
+  matchesQuery,
+  parseQuery,
+  relevanceScore,
+} from "../search.ts";
 import { Icon } from "./Icon.tsx";
 import { PreviewModal } from "./PreviewModal.tsx";
+
+const RESULT_PAGE = 300;
+const PAGE_JUMP = 300;
+
+const SIZE_FILTERS: Record<string, { min?: number; max?: number }> = {
+  all: {},
+  small: { max: 1024 * 1024 - 1 },
+  medium: { min: 1024 * 1024, max: 100 * 1024 * 1024 },
+  large: { min: 100 * 1024 * 1024 + 1 },
+  huge: { min: 1024 ** 3 },
+};
+
+function dateFloor(key: string): number | undefined {
+  const now = new Date();
+  switch (key) {
+    case "today":
+      return new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+    case "7d":
+      return Date.now() - 7 * 86_400_000;
+    case "30d":
+      return Date.now() - 30 * 86_400_000;
+    case "90d":
+      return Date.now() - 90 * 86_400_000;
+    case "year":
+      return new Date(now.getFullYear(), 0, 1).getTime();
+    default:
+      return undefined;
+  }
+}
+
+function Highlight({ text, terms }: { text: string; terms: string[] }) {
+  if (terms.length === 0) return <>{text}</>;
+  return (
+    <>
+      {highlightParts(text, terms).map((p, i) =>
+        p.hit ? <mark key={i}>{p.text}</mark> : <span key={i}>{p.text}</span>,
+      )}
+    </>
+  );
+}
+
+const FILTER_KINDS: FileKind[] = [
+  "image",
+  "video",
+  "audio",
+  "pdf",
+  "doc",
+  "sheet",
+  "slides",
+  "archive",
+  "code",
+  "text",
+  "exe",
+  "other",
+];
+
+const KIND_LABEL: Record<FileKind, StringKey> = {
+  image: "kindImage",
+  video: "kindVideo",
+  audio: "kindAudio",
+  pdf: "kindPdf",
+  doc: "kindDoc",
+  sheet: "kindSheet",
+  slides: "kindSlides",
+  archive: "kindArchive",
+  code: "kindCode",
+  text: "kindText",
+  exe: "kindExe",
+  other: "kindOther",
+};
+
+function loadLayout(): Layout {
+  try {
+    return localStorage.getItem("dp.layout") === "grid" ? "grid" : "list";
+  } catch {
+    return "list";
+  }
+}
+
+function loadSort(): { key: SortKey; dir: 1 | -1 } {
+  try {
+    const raw = localStorage.getItem("dp.sort");
+    if (raw) {
+      const parsed = JSON.parse(raw) as { key?: string; dir?: number };
+      if (
+        (parsed.key === "name" ||
+          parsed.key === "date" ||
+          parsed.key === "size" ||
+          parsed.key === "relevance") &&
+        (parsed.dir === 1 || parsed.dir === -1)
+      ) {
+        return { key: parsed.key, dir: parsed.dir };
+      }
+    }
+  } catch {
+    // fall through to the default
+  }
+  return { key: "name", dir: 1 };
+}
 
 /** Grid thumbnail: tries the daemon proxy and falls back to the type icon on 404/error. */
 function GridThumb({ file }: { file: FileEntry }) {
@@ -55,7 +163,7 @@ interface Props {
   mode?: "browse" | "recent";
 }
 
-type SortKey = "name" | "date" | "size";
+type SortKey = "name" | "date" | "size" | "relevance";
 type Layout = "list" | "grid";
 
 interface FolderInfo {
@@ -90,12 +198,49 @@ export function DriveView({
   const t = useT();
   const lang = useLang();
   const [over, setOver] = useState(false);
-  const [layout, setLayout] = useState<Layout>("list");
-  const [sort, setSort] = useState<{ key: SortKey; dir: 1 | -1 }>({ key: "name", dir: 1 });
+  const [layout, setLayout] = useState<Layout>(loadLayout);
+  const [sort, setSort] = useState<{ key: SortKey; dir: 1 | -1 }>(loadSort);
   const [filterAccount, setFilterAccount] = useState("all");
+  const [kindFilter, setKindFilter] = useState<FileKind | "all">("all");
+  const [sizeFilter, setSizeFilter] = useState("all");
+  const [dateFilter, setDateFilter] = useState("all");
+  const [limit, setLimit] = useState(RESULT_PAGE);
   const [menuFor, setMenuFor] = useState<string | null>(null);
   const [copiedPath, setCopiedPath] = useState<string | null>(null);
   const [preview, setPreview] = useState<FileEntry | null>(null);
+  const wasSearching = useRef(false);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem("dp.layout", layout);
+    } catch {
+      // private mode: layout just won't persist
+    }
+  }, [layout]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem("dp.sort", JSON.stringify(sort));
+    } catch {
+      // private mode: sort just won't persist
+    }
+  }, [sort]);
+
+  useEffect(() => {
+    setLimit(RESULT_PAGE);
+  }, [search, kindFilter, sizeFilter, dateFilter, filterAccount, mode]);
+
+  // starting a search switches the default name-asc order to relevance; clearing it
+  // returns to name-asc so browsing stays predictable
+  const searchActive = search.trim().length > 0;
+  useEffect(() => {
+    if (searchActive && !wasSearching.current) {
+      setSort((s) => (s.key === "name" && s.dir === 1 ? { key: "relevance", dir: -1 } : s));
+    } else if (!searchActive && wasSearching.current) {
+      setSort((s) => (s.key === "relevance" ? { key: "name", dir: 1 } : s));
+    }
+    wasSearching.current = searchActive;
+  }, [searchActive]);
 
   const dateFmt = useMemo(
     () =>
@@ -109,31 +254,55 @@ export function DriveView({
 
   const cwdPath = "/" + cwd.join("/");
   const prefix = cwdPath === "/" ? "/" : cwdPath + "/";
-  const query = search.trim().toLowerCase();
+  const searching = search.trim().length > 0;
+  const flat = mode === "recent" || searching;
+  const parsed = useMemo(() => parseQuery(search), [search]);
+  const index = useMemo(() => indexFiles(files), [files]);
+  const filtersActive = kindFilter !== "all" || sizeFilter !== "all" || dateFilter !== "all";
+  const sortKey: SortKey = sort.key === "relevance" && !searching ? "name" : sort.key;
 
   const rows = useMemo<Row[]>(() => {
+    const compare = (av: FileEntry, bv: FileEntry): number => {
+      const cmp =
+        sortKey === "name"
+          ? av.path.localeCompare(bv.path)
+          : sortKey === "size"
+            ? av.size - bv.size
+            : sortKey === "date"
+              ? effectiveDate(av) - effectiveDate(bv)
+              : 0;
+      return cmp * sort.dir;
+    };
+
+    if (flat) {
+      const sizeBounds = SIZE_FILTERS[sizeFilter] ?? {};
+      const since = dateFloor(dateFilter);
+      const matched = index.filter((ix) => {
+        const f = ix.file;
+        if (filterAccount !== "all" && f.account !== filterAccount) return false;
+        if (searching && !isEmptyQuery(parsed) && !matchesQuery(ix, parsed)) return false;
+        if (kindFilter !== "all" && ix.kind !== kindFilter) return false;
+        if (sizeBounds.min !== undefined && f.size < sizeBounds.min) return false;
+        if (sizeBounds.max !== undefined && f.size > sizeBounds.max) return false;
+        if (since !== undefined && ix.ed < since) return false;
+        return true;
+      });
+      if (searching && sortKey === "relevance") {
+        const scored = matched.map((ix) => ({ ix, score: relevanceScore(ix, parsed) }));
+        scored.sort((a, b) => {
+          const d = (a.score - b.score) * sort.dir;
+          return d !== 0 ? d : a.ix.np.localeCompare(b.ix.np) * sort.dir;
+        });
+        return scored.map(({ ix }) => ({ kind: "file" as const, file: ix.file }));
+      }
+      return matched
+        .map((ix) => ({ kind: "file" as const, file: ix.file }))
+        .sort((a, b) => compare(a.file, b.file));
+    }
+
     const visible = files.filter(
       (f) => filterAccount === "all" || f.account === filterAccount,
     );
-
-    if (mode === "recent" || query) {
-      const matched = visible.filter(
-        (f) => !query || f.path.toLowerCase().includes(query),
-      );
-      return matched
-        .map((f) => ({ kind: "file" as const, file: f }))
-        .sort((a, b) => {
-          const av = a.file;
-          const bv = b.file;
-          const cmp =
-            sort.key === "name"
-              ? av.path.localeCompare(bv.path)
-              : sort.key === "size"
-                ? av.size - bv.size
-                : av.createdAt - bv.createdAt;
-          return cmp * sort.dir;
-        });
-    }
 
     const folderMap = new Map<string, FolderInfo>();
     const direct: FileEntry[] = [];
@@ -170,22 +339,35 @@ export function DriveView({
       .sort((a, b) => a.name.localeCompare(b.name) * sort.dir)
       .map((info) => ({ kind: "folder" as const, info }));
     const fileRows: Row[] = direct
-      .sort((a, b) => {
-        const cmp =
-          sort.key === "name"
-            ? a.path.localeCompare(b.path)
-            : sort.key === "size"
-              ? a.size - b.size
-              : a.createdAt - b.createdAt;
-        return cmp * sort.dir;
-      })
+      .sort(compare)
       .map((f) => ({ kind: "file" as const, file: f }));
     return [...foldersRows, ...fileRows];
-  }, [files, folders, prefix, query, mode, filterAccount, sort]);
+  }, [
+    files,
+    folders,
+    prefix,
+    flat,
+    searching,
+    index,
+    parsed,
+    filterAccount,
+    kindFilter,
+    sizeFilter,
+    dateFilter,
+    sort,
+    sortKey,
+  ]);
+
+  const totalRows = rows.length;
+  const shownRows = flat ? rows.slice(0, limit) : rows;
+  const remainingRows = totalRows - shownRows.length;
 
   const fileSiblings = useMemo(
-    () => rows.filter((r): r is { kind: "file"; file: FileEntry } => r.kind === "file").map((r) => r.file),
-    [rows],
+    () =>
+      (flat ? rows.slice(0, limit) : rows)
+        .filter((r): r is { kind: "file"; file: FileEntry } => r.kind === "file")
+        .map((r) => r.file),
+    [rows, limit, flat],
   );
 
   const openPreview = (file: FileEntry) => {
@@ -257,7 +439,89 @@ export function DriveView({
         </div>
       </div>
 
-      {mode === "browse" && !query && (
+      {flat && (
+        <div className="filter-bar" role="group" aria-label={t("filtersLabel")}>
+          <select
+            className="select"
+            value={kindFilter}
+            onChange={(e) => setKindFilter(e.target.value as FileKind | "all")}
+            title={t("filterKind")}
+          >
+            <option value="all">{t("allTypes")}</option>
+            {FILTER_KINDS.map((k) => (
+              <option key={k} value={k}>
+                {t(KIND_LABEL[k])}
+              </option>
+            ))}
+          </select>
+          <select
+            className="select"
+            value={sizeFilter}
+            onChange={(e) => setSizeFilter(e.target.value)}
+            title={t("filterSize")}
+          >
+            <option value="all">{t("allSizes")}</option>
+            <option value="small">{t("sizeSmall")}</option>
+            <option value="medium">{t("sizeMedium")}</option>
+            <option value="large">{t("sizeLarge")}</option>
+            <option value="huge">{t("sizeHuge")}</option>
+          </select>
+          <select
+            className="select"
+            value={dateFilter}
+            onChange={(e) => setDateFilter(e.target.value)}
+            title={t("filterDate")}
+          >
+            <option value="all">{t("allDates")}</option>
+            <option value="today">{t("dateToday")}</option>
+            <option value="7d">{t("date7d")}</option>
+            <option value="30d">{t("date30d")}</option>
+            <option value="90d">{t("date90d")}</option>
+            <option value="year">{t("dateYear")}</option>
+          </select>
+          {filtersActive && (
+            <button
+              className="btn ghost tiny"
+              onClick={() => {
+                setKindFilter("all");
+                setSizeFilter("all");
+                setDateFilter("all");
+              }}
+            >
+              <Icon name="x" size={12} /> {t("clearFilters")}
+            </button>
+          )}
+          <span className="muted small filter-count">
+            {t("showingResults", { shown: shownRows.length, total: totalRows })}
+          </span>
+          <span className="filter-spacer" />
+          <label className="sort-wrap" title={t("sortBy")}>
+            <span className="muted small">{t("sortBy")}</span>
+            <select
+              className="select"
+              value={sortKey}
+              onChange={(e) => {
+                const key = e.target.value as SortKey;
+                setSort((s) => ({ key, dir: key === "relevance" ? -1 : s.dir }));
+              }}
+            >
+              {searching && <option value="relevance">{t("sortRelevance")}</option>}
+              <option value="name">{t("sortName")}</option>
+              <option value="date">{t("sortDate")}</option>
+              <option value="size">{t("sortSize")}</option>
+            </select>
+            <button
+              className="icon-btn"
+              title={t("sortDir")}
+              onClick={() => setSort((s) => ({ ...s, dir: s.dir === 1 ? -1 : 1 }))}
+            >
+              {sort.dir === 1 ? "↑" : "↓"}
+            </button>
+          </label>
+        </div>
+      )}
+
+      {mode === "browse" && !searching && (
         <nav className="crumbs">
           <button className="crumb" onClick={() => setCwd([])}>
             {t("myDrive")}
@@ -273,7 +537,14 @@ export function DriveView({
         </nav>
       )}
 
-      {query && <p className="muted small">{t("searchResults", { n: rows.length, q: search })}</p>}
+      {searching && (
+        <p className="muted small">
+          {t("searchResults", { n: totalRows, q: search })}
+          {remainingRows > 0
+            ? ` · ${t("showingResults", { shown: shownRows.length, total: totalRows })}`
+            : ""}
+        </p>
+      )}
 
       {over && (
         <div className="drop-overlay">
@@ -286,13 +557,13 @@ export function DriveView({
         <div className="empty-state">
           <Icon name={mode === "recent" ? "clock" : "drive"} size={40} />
           <p>
-            {query
+            {searching || filtersActive
               ? t("nothingMatches")
               : mode === "recent"
                 ? t("recentEmpty")
                 : t("emptyDrive")}
           </p>
-          {!query && (
+          {!searching && (
             <button className="btn ghost" onClick={onUploadFile}>
               <Icon name="upload" /> {t("uploadFile")}
             </button>
@@ -316,7 +587,7 @@ export function DriveView({
             </tr>
           </thead>
           <tbody>
-            {rows.map((row) => {
+            {shownRows.map((row) => {
               if (row.kind === "folder") {
                 const folderPath = `${cwdPath === "/" ? "" : cwdPath}/${row.info.name}`;
                 const menuKey = `d:${row.info.name}`;
@@ -381,7 +652,9 @@ export function DriveView({
               const type = fileType(row.file.path, row.file.mime);
               const previewable = canPreview(row.file.path, row.file.mime);
               const displayName =
-                query || mode === "recent" ? row.file.path : row.file.path.slice(prefix.length);
+                searching || mode === "recent"
+                  ? row.file.path
+                  : row.file.path.slice(prefix.length);
               return (
                 <tr key={menuKey} className="file-row">
                   <td className="cell-name" title={row.file.path}>
@@ -393,14 +666,16 @@ export function DriveView({
                       <span className={`file-icon ${type.className}`}>
                         <Icon name={type.icon} />
                       </span>
-                      <span className="file-name-text">{displayName}</span>
+                      <span className="file-name-text">
+                        <Highlight text={displayName} terms={parsed.rawTerms} />
+                      </span>
                       {row.file.version > 1 && <span className="badge">v{row.file.version}</span>}
                     </button>
                   </td>
                   <td>
                     <span className="chip">{row.file.account}</span>
                   </td>
-                  <td className="muted">{dateFmt.format(row.file.createdAt)}</td>
+                  <td className="muted">{dateFmt.format(effectiveDate(row.file))}</td>
                   <td className="muted">{formatBytes(row.file.size)}</td>
                   <td className="cell-actions">
                     {copiedPath === row.file.path && <span className="copied">✓</span>}
@@ -481,7 +756,7 @@ export function DriveView({
         </table>
       ) : (
         <div className="file-grid">
-          {rows.map((row) =>
+          {shownRows.map((row) =>
             row.kind === "folder" ? (
               <button
                 key={`d:${row.info.name}`}
@@ -503,7 +778,14 @@ export function DriveView({
                 >
                   <GridThumb file={row.file} />
                   <span className="grid-name" title={row.file.path}>
-                    {query || mode === "recent" ? row.file.path : row.file.path.slice(prefix.length)}
+                    <Highlight
+                      text={
+                        searching || mode === "recent"
+                          ? row.file.path
+                          : row.file.path.slice(prefix.length)
+                      }
+                      terms={parsed.rawTerms}
+                    />
                   </span>
                   <span className="grid-meta">
                     {formatBytes(row.file.size)} · {row.file.account}
@@ -544,6 +826,14 @@ export function DriveView({
           <button className="grid-card new-folder" onClick={onNewFolder}>
             <Icon name="plus" size={24} />
             <span className="grid-name">{t("newFolder")}</span>
+          </button>
+        </div>
+      )}
+
+      {remainingRows > 0 && (
+        <div className="load-more">
+          <button className="btn ghost" onClick={() => setLimit((n) => n + PAGE_JUMP)}>
+            {t("loadMore", { n: remainingRows })}
           </button>
         </div>
       )}

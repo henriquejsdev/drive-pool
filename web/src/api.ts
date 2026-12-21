@@ -23,6 +23,14 @@ export interface LargestEntry extends FileEntry {
   id: number;
 }
 
+export interface DuplicateGroup {
+  sha256: string;
+  size: number;
+  count: number;
+  wasted: number;
+  files: { path: string; account: string }[];
+}
+
 export interface TrashEntry {
   id: number;
   path: string;
@@ -162,6 +170,10 @@ export function listLargest(account?: string, limit = 100): Promise<LargestEntry
   const qs = new URLSearchParams({ limit: String(limit) });
   if (account && account !== "all") qs.set("account", account);
   return call(`/files/largest?${qs.toString()}`);
+}
+
+export function listDuplicates(limit = 100): Promise<DuplicateGroup[]> {
+  return call(`/files/duplicates?limit=${limit}`);
 }
 
 // ---------- trash ----------

@@ -45,7 +45,7 @@ Fronteira de confiança:
 |---|---|
 | bind | `127.0.0.1` por padrão (`HOST` para sobrescrever, por sua conta e risco) |
 | DNS rebinding | guard de `Host` (allowlist `127.0.0.1`, `localhost`, `[::1]` + porta) → `403` |
-| CSRF / origem cruzada | métodos não-GET exigem `Origin` local ou `Sec-Fetch-Site: same-origin`/`none` |
+| CSRF / origem cruzada | métodos não-GET exigem `Origin` local; `Sec-Fetch-Site` fora de `same-origin`/`none` é rejeitado mesmo sem `Origin` (CLI sem headers segue permitido) |
 | XSS na UI | CSP `default-src 'self'`, sem inline script, `object-src 'none'`, `base-uri 'none'`, `frame-ancestors 'none'` |
 | clickjacking | `X-Frame-Options: DENY` + CSP `frame-ancestors 'none'` |
 | sniffing / vazamento de referrer | `nosniff`, `Referrer-Policy: no-referrer`, COOP/CORP same-origin, Permissions-Policy restritiva |
@@ -58,6 +58,8 @@ Fronteira de confiança:
 | condição de corrida no sync | mutex por conta (`#active` Set) |
 | ciclo de pastas no sync | detecção de ciclo em `#resolvePath` |
 | segredo em repouso | AES-256-GCM; chave criada com `wx` e tamanho 32 validado; nonce aleatório por registro |
+| logs | `authorization`/`cookie` redigidos; query do `/auth/callback` (`code`, `state`) removida antes de logar |
+| header de download | `filename*` com RFC 5987 completo (escapa `' ( ) *`) e `x-pool-account` só com ASCII imprimível |
 | OAuth | PKCE `S256`, `state` de uso único com TTL, callback restrito ao state pendente |
 | updater | valida `package.json` na raiz do tarball antes de aplicar; stage isolado e limpo depois |
 | lixeira | `trash_source` registra a origem; sync não ressuscita item apagado pelo pool |
@@ -66,7 +68,9 @@ Fronteira de confiança:
 ## Boas práticas para quem roda
 
 - Mantenha a pasta `%APPDATA%\drive-pool\` com permissão só do seu usuário (default do
-  Windows já herda a ACL do perfil).
+  Windows já herda a ACL do perfil). Em Linux/macOS o `master.key` nasce `0600`; no Windows
+  o modo POSIX é no-op — se quiser endurecer, rode
+  `icacls "%APPDATA%\drive-pool" /inheritance:r /grant:r "%USERNAME%:(OI)(CI)F"`.
 - Não commite `.env` nem compartilhe `pool.db`/`master.key`.
 - Rode o daemon só em loopback; se precisar de acesso remoto, use algo com autenticação
   própria (VPN, túnel autenticado) na frente — nunca exponha a porta 7331 direto.

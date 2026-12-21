@@ -53,11 +53,37 @@ export default function App() {
   const [error, setError] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const folderInputRef = useRef<HTMLInputElement>(null);
+  const searchInputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
     applyPrefs(prefs);
     savePrefs(prefs);
   }, [prefs]);
+
+  // `/` or Ctrl+K jumps to the search box; Escape inside it clears the query
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      const typing =
+        target !== null &&
+        (target.tagName === "INPUT" ||
+          target.tagName === "TEXTAREA" ||
+          target.tagName === "SELECT" ||
+          target.isContentEditable);
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
+        e.preventDefault();
+        searchInputRef.current?.focus();
+        searchInputRef.current?.select();
+        return;
+      }
+      if (e.key === "/" && !typing && !e.ctrlKey && !e.metaKey && !e.altKey) {
+        e.preventDefault();
+        searchInputRef.current?.focus();
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
 
   const refreshAccounts = useCallback(async (fresh = false) => {
     try {
@@ -297,13 +323,42 @@ export default function App() {
           <div className="brand">
             <span className="dot" /> drive-pool
           </div>
-          <div className="topsearch">
+          <div className="topsearch" title={t("searchHint")}>
             <Icon name="search" />
             <input
+              ref={searchInputRef}
               placeholder={t("searchPlaceholder")}
+              aria-label={t("searchPlaceholder")}
+              title={t("searchHint")}
               value={search}
-              onChange={(e) => setSearch(e.target.value)}
+              onChange={(e) => {
+                const value = e.target.value;
+                setSearch(value);
+                if (value.trim() && view !== "drive" && view !== "recent") setView("drive");
+              }}
+              onKeyDown={(e) => {
+                if (e.key === "Escape" && search) {
+                  e.preventDefault();
+                  setSearch("");
+                }
+              }}
             />
+            {search ? (
+              <button
+                className="icon-btn search-clear"
+                title={t("searchClear")}
+                onClick={() => {
+                  setSearch("");
+                  searchInputRef.current?.focus();
+                }}
+              >
+                <Icon name="x" size={14} />
+              </button>
+            ) : (
+              <kbd className="search-kbd" title={t("searchShortcut")}>
+                /
+              </kbd>
+            )}
           </div>
           <div className="topactions">
             <button className="btn" onClick={connect}>

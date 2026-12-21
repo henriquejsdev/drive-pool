@@ -7,7 +7,16 @@ const STRINGS = {
   files: { pt: "arquivos", en: "files" },
   settings: { pt: "configurações", en: "settings" },
   bugTab: { pt: "reportar bug", en: "report a bug" },
-  searchPlaceholder: { pt: "buscar no pool…", en: "search the pool…" },
+  searchPlaceholder: {
+    pt: "buscar: *.txt, type:pdf, size:>10mb, after:2025…",
+    en: "search: *.txt, type:pdf, size:>10mb, after:2025…",
+  },
+  searchHint: {
+    pt: "glob *.txt · type:pdf,image · ext:pdf,txt · size:>10mb · after:2025 · before:2025-06 · account:gmail · in:/pasta · \"frase\" · -excluir",
+    en: "glob *.txt · type:pdf,image · ext:pdf,txt · size:>10mb · after:2025 · before:2025-06 · account:gmail · in:/folder · \"phrase\" · -exclude",
+  },
+  searchClear: { pt: "limpar busca", en: "clear search" },
+  searchShortcut: { pt: "atalho: / ou Ctrl+K", en: "shortcut: / or Ctrl+K" },
   connectAccount: { pt: "conectar conta", en: "connect account" },
   accounts: { pt: "contas", en: "accounts" },
   total: { pt: "total", en: "total" },
@@ -248,6 +257,63 @@ const STRINGS = {
     pt: "arraste para mover · roda do mouse ou +/− para zoom · duplo clique alterna",
     en: "drag to pan · wheel or +/− to zoom · double-click toggles",
   },
+
+  // file kinds
+  kindImage: { pt: "imagens", en: "images" },
+  kindVideo: { pt: "vídeos", en: "videos" },
+  kindAudio: { pt: "áudios", en: "audio" },
+  kindPdf: { pt: "PDF", en: "PDF" },
+  kindDoc: { pt: "documentos", en: "documents" },
+  kindSheet: { pt: "planilhas", en: "spreadsheets" },
+  kindSlides: { pt: "apresentações", en: "presentations" },
+  kindArchive: { pt: "compactados", en: "archives" },
+  kindCode: { pt: "código", en: "code" },
+  kindText: { pt: "texto", en: "text" },
+  kindExe: { pt: "executáveis", en: "executables" },
+  kindOther: { pt: "outros", en: "other" },
+
+  // search filters
+  filterKind: { pt: "tipo de arquivo", en: "file type" },
+  allTypes: { pt: "todos os tipos", en: "all types" },
+  filterSize: { pt: "tamanho", en: "size" },
+  allSizes: { pt: "qualquer tamanho", en: "any size" },
+  sizeSmall: { pt: "pequenos (< 1 MB)", en: "small (< 1 MB)" },
+  sizeMedium: { pt: "médios (1–100 MB)", en: "medium (1–100 MB)" },
+  sizeLarge: { pt: "grandes (> 100 MB)", en: "large (> 100 MB)" },
+  sizeHuge: { pt: "enormes (≥ 1 GB)", en: "huge (≥ 1 GB)" },
+  filterDate: { pt: "modificado", en: "modified" },
+  allDates: { pt: "qualquer data", en: "any date" },
+  dateToday: { pt: "hoje", en: "today" },
+  date7d: { pt: "últimos 7 dias", en: "last 7 days" },
+  date30d: { pt: "últimos 30 dias", en: "last 30 days" },
+  date90d: { pt: "últimos 90 dias", en: "last 90 days" },
+  dateYear: { pt: "este ano", en: "this year" },
+  clearFilters: { pt: "limpar filtros", en: "clear filters" },
+  sortBy: { pt: "ordenar por", en: "sort by" },
+  sortRelevance: { pt: "relevância", en: "relevance" },
+  sortName: { pt: "nome", en: "name" },
+  sortDate: { pt: "modificado", en: "modified" },
+  sortSize: { pt: "tamanho", en: "size" },
+  sortDir: { pt: "inverter direção", en: "reverse direction" },
+  loadMore: { pt: "mostrar mais ({n} restantes)", en: "show more ({n} remaining)" },
+  showingResults: { pt: "{shown} de {total} resultado(s)", en: "{shown} of {total} result(s)" },
+  filtersLabel: { pt: "filtros", en: "filters" },
+
+  // duplicates
+  duplicatesTitle: { pt: "arquivos duplicados", en: "duplicate files" },
+  duplicatesHint: {
+    pt: "arquivos com o mesmo conteúdo (sha256) em caminhos diferentes; o espaço desperdiçado é o que dá para liberar apagando as cópias.",
+    en: "files with identical content (sha256) at different paths; the wasted space is what you free by deleting the copies.",
+  },
+  duplicatesNone: {
+    pt: "nenhum duplicado encontrado entre os arquivos enviados pelo pool",
+    en: "no duplicates found among files uploaded through the pool",
+  },
+  duplicatesWasted: {
+    pt: "{groups} grupo(s) · {copies} cópia(s) extra · desperdiçados: {size}",
+    en: "{groups} group(s) · {copies} extra copy(ies) · wasted: {size}",
+  },
+  duplicatesCount: { pt: "{n} cópia(s) · {size} cada", en: "{n} copy(ies) · {size} each" },
 } satisfies Record<string, Record<Lang, string>>;
 
 export type StringKey = keyof typeof STRINGS;

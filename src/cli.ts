@@ -98,6 +98,7 @@ const USAGE = `poolctl (drive-pool) — daemon: npm run serve
   mv <origem> <destino>          renomeia/move um arquivo no namespace virtual
   mkdir <pasta>                  cria uma pasta virtual (mesmo vazia)
   largest [--account email] [n]  maiores arquivos do pool (default 50)
+  duplicates [n]                 grupos de arquivos com o mesmo conteúdo (sha256)
   trash [--account email]        lista a lixeira
   restore <path> [--force]       restaura da lixeira (--force só no índice)
   purge <path> [--force]         exclui de vez da lixeira e do Drive
@@ -254,6 +255,32 @@ async function main(): Promise<void> {
           `${formatBytes(f.size).padStart(9)}  ${f.account.padEnd(28)}  ${f.path}`,
         );
       }
+      break;
+    }
+
+    case "duplicates": {
+      const limit = Number(rest[0] ?? 100) || 100;
+      const res = await api(`/files/duplicates?limit=${limit}`);
+      const groups = (await res.json()) as {
+        sha256: string;
+        size: number;
+        count: number;
+        wasted: number;
+        files: { path: string; account: string }[];
+      }[];
+      if (groups.length === 0) {
+        console.log("nenhum duplicado encontrado entre os arquivos enviados pelo pool");
+        break;
+      }
+      let wasted = 0;
+      for (const g of groups) {
+        wasted += g.wasted;
+        console.log(
+          `\n${formatBytes(g.size)} cada · ${g.count} cópias · sha256 ${g.sha256.slice(0, 12)}…`,
+        );
+        for (const f of g.files) console.log(`  ${f.account.padEnd(28)} ${f.path}`);
+      }
+      console.log(`\ntotal desperdiçado: ${formatBytes(wasted)}`);
       break;
     }
 

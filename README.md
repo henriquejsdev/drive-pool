@@ -13,9 +13,14 @@ Manual completo: [docs/MANUAL.md](docs/MANUAL.md). Segurança: [SECURITY.md](SEC
 
 ## O que dá para fazer
 
-- **Namespace unificado** — pastas virtuais (inclusive vazias), grade/lista, busca,
-  filtro por conta, drag-drop, fila de upload, download, renomear/mover, criar/renomear/
-  apagar pasta.
+- **Namespace unificado** — pastas virtuais (inclusive vazias), grade/lista, drag-drop, fila
+  de upload, download, renomear/mover, criar/renomear/apagar pasta.
+- **Busca e filtros** — instantânea em todo o pool, sem acento: globs (`*.txt`,
+  `foto-??.jpg`, `*.{png,jpg}`, `pasta/*.pdf`), operadores (`type:pdf`, `ext:txt,md`,
+  `size:>10mb`, `after:2025`, `before:2025-06`, `account:gmail`, `in:/pasta`), frases
+  `"exatas"`, exclusão `-tmp`, barra de filtros (tipo, tamanho, data de modificação,
+  ordenação com relevância), destaque do termo, contagem e "mostrar mais". Atalhos `/` e
+  `Ctrl+K`.
 - **Ícones por tipo, miniaturas e preview multimídia** — ícone e cor para imagem, vídeo,
   áudio, PDF, documento, planilha, apresentação, arquivo compactado, código, texto e
   executável; miniaturas na grade (proxy com cache, fallback para o ícone); modal de
@@ -23,7 +28,9 @@ Manual completo: [docs/MANUAL.md](docs/MANUAL.md). Segurança: [SECURITY.md](SEC
   PDF em iframe, prévia de texto/código, navegação entre arquivos da pasta, abrir no
   navegador e baixar.
 - **Armazenamento** — quota somada, cartão por conta e **maiores arquivos** com filtro
-  por **Todos** ou por e-mail conectado, top N configurável e ação de mandar para a lixeira.
+  por **Todos** ou por e-mail conectado, top N configurável e ação de mandar para a lixeira;
+  **duplicados** agrupados por `sha256` com o espaço desperdiçado e exclusão das cópias
+  extras (também no CLI: `npm run cli -- duplicates`).
 - **Lixeira** — arquivos excluídos pelo pool, pela lixeira do Google ou versões antigas;
   restaurar (desfaz o `trashed` no Drive), excluir de vez (`DELETE` permanente) e esvaziar.
 - **Sincronização** — importa o que já existia nos Drives (varredura completa + incremental
@@ -55,6 +62,14 @@ OAuth client: Google Cloud Console → ative a Drive API → OAuth consent scree
 `drive` e `userinfo.email`, publique o app — ou público Interno se for Workspace) →
 Create credentials → OAuth client ID → Desktop app. Detalhes, limites e como evitar
 avisos/bloqueios do Google: [docs/GOOGLE-API.md](docs/GOOGLE-API.md) e manual.
+
+> **Usando como projeto open source:** cada pessoa cria o **próprio** OAuth client (Desktop)
+> no próprio projeto do Google Cloud e usa o próprio `.env` — o `client_secret` nunca é
+> compartilhado. O aviso "Google não verificou este app" é esperado num app Externo com o
+> escopo restrito `drive` e some ao clicar em **Avançado → Acessar (não seguro)**; para
+> removê-lo seria preciso passar pela verificação do Google (domínio, política de
+> privacidade, vídeo e avaliação CASA). Contas Workspace podem usar público **Interno** e
+> não veem aviso nenhum. Passo a passo em [docs/GOOGLE-API.md](docs/GOOGLE-API.md#44-usando-como-open-source-cada-um-com-seu-oauth-client).
 
 Depois de conectar as contas, `npm run cli -- sync` (ou **Armazenamento → sincronizar** na
 UI) importa o que já existia nos Drives; a partir daí a sincronização é incremental.

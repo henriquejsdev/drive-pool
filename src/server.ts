@@ -33,6 +33,7 @@ import {
   getFileRow,
   insertFile,
   latestFile,
+  listDuplicates,
   listFiles,
   listFolders,
   listLargest,
@@ -65,7 +66,26 @@ const placement = new PlacementEngine(db, quota);
 const updater = new Updater(db, process.cwd(), cfg.port);
 const syncEngine = new SyncEngine(db, oauth);
 
-const app = Fastify({ logger: { level: "info" } });
+const app = Fastify({
+  logger: {
+    level: "info",
+    // never let a bearer token or cookie reach the log file
+    redact: ["req.headers.authorization", "req.headers.cookie"],
+    serializers: {
+      req(req: { method?: string; url?: string; headers?: Record<string, unknown>; ip?: string }) {
+        const url = req.url ?? "";
+        const host = req.headers?.host;
+        return {
+          method: req.method,
+          // the OAuth callback carries ?code=&state= in the query; keep it out of the log
+          url: url.startsWith("/auth/callback") ? "/auth/callback" : url,
+          host: typeof host === "string" ? host : undefined,
+          remoteAddress: req.ip,
+        };
+      },
+    },
+  },
+});
 
 // ---------- local-only security guard ----------
 // The daemon listens on loopback, but any web page open in the same browser can still
@@ -99,15 +119,14 @@ app.addHook("onRequest", async (req, reply) => {
   const method = req.method.toUpperCase();
   if (method !== "GET" && method !== "HEAD" && method !== "OPTIONS") {
     const origin = req.headers.origin;
-    if (origin !== undefined) {
-      if (!allowedOrigins.has(String(origin).toLowerCase())) {
-        return reply.code(403).send({ error: { message: "origem não permitida" } });
-      }
-    } else {
-      const site = req.headers["sec-fetch-site"];
-      if (typeof site === "string" && site !== "same-origin" && site !== "none") {
-        return reply.code(403).send({ error: { message: "origem não permitida" } });
-      }
+    const site = req.headers["sec-fetch-site"];
+    if (origin !== undefined && !allowedOrigins.has(String(origin).toLowerCase())) {
+      return reply.code(403).send({ error: { message: "origem não permitida" } });
+    }
+    // a browser that says cross-site is rejected even when it omits Origin; a CLI client
+    // sends neither header and stays allowed
+    if (typeof site === "string" && site !== "same-origin" && site !== "none") {
+      return reply.code(403).send({ error: { message: "origem não permitida" } });
     }
   }
 });
@@ -327,16 +346,25 @@ app.post("/sync", async (req) => {
 app.get("/files", async (req) => {
   const q = req.query as Record<string, string>;
   const prefix = q.prefix ? normalizePath(q.prefix) : "/";
+  // one lookup table instead of getAccount() per row: a 5k-file pool was 5k extra queries
+  const emails = new Map(listAccounts(db).map((a) => [a.id, a.email]));
   return listFiles(db, prefix).map((f) => ({
     path: f.virtual_path,
     size: f.size,
     mime: f.mime,
     version: f.version,
-    account: getAccount(db, f.account_id)?.email ?? `#${f.account_id}`,
+    account: emails.get(f.account_id) ?? `#${f.account_id}`,
     driveFileId: f.drive_file_id,
     createdAt: f.created_at,
     modifiedAt: f.mtime ?? f.created_at,
   }));
+});
+
+app.get("/files/duplicates", async (req) => {
+  const q = req.query as Record<string, string>;
+  const raw = Number(q.limit ?? 100);
+  const limit = Number.isFinite(raw) ? Math.min(500, Math.max(1, Math.trunc(raw))) : 100;
+  return listDuplicates(db, limit);
 });
 
 app.get("/files/largest", async (req) => {
@@ -586,9 +614,19 @@ function parseRange(
   return { start, end: Math.min(end, size - 1) };
 }
 
-async function serveStream(
+/** RFC 5987 attr-char encoding: encodeURIComponent leaves ' ( ) * raw, which break filename*. */
+function rfc5987(value: string): string {
+  return encodeURIComponent(value).replace(
+    /['()*]/g,
+    (c) => `%${c.charCodeAt(0).toString(16).toUpperCase()}`,
+  );
+}
+
+// The route handler's reply is typed against the h2 secure server, so a concrete
+// FastifyReply (RawServerDefault) parameter rejects it. Generic over the raw server.
+async function serveStream<S extends import("node:http").Server>(
   req: { method?: string; headers: Record<string, string | string[] | undefined> },
-  reply: import("fastify").FastifyReply,
+  reply: import("fastify").FastifyReply<import("fastify").RouteGenericInterface, S>,
   row: FileRow,
   account: AccountRow,
   opts: { inline: boolean; previewMime?: string },
@@ -615,10 +653,13 @@ async function serveStream(
 
   const headers: Record<string, string> = {
     "content-type": contentType,
-    "content-disposition": `${opts.inline ? "inline" : "attachment"}; filename*=UTF-8''${encodeURIComponent(fileName)}`,
+    "content-disposition": `${opts.inline ? "inline" : "attachment"}; filename*=UTF-8''${rfc5987(fileName)}`,
     "x-content-type-options": "nosniff",
     "accept-ranges": "bytes",
     "cache-control": opts.inline ? "private, max-age=0, must-revalidate" : "no-store",
+    // streamed responses bypass onSend, so the isolation headers are repeated here
+    "cross-origin-resource-policy": "same-origin",
+    "referrer-policy": "no-referrer",
     "x-pool-account": account.email.replace(/[^\x20-\x7e]/g, "?"),
   };
   // PDF gets no sandbox header (Chrome's built-in viewer refuses to load under it);

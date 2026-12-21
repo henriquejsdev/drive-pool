@@ -185,6 +185,36 @@ texto sempre como `text/plain` e sandbox; nunca HTML/SVG como documento) e
 cache negativo de 5 min). `GET /files/download?path=…` continua sempre como anexo e agora
 também aceita `Range` (`206`/`416`).
 
+### 5.3 Busca e filtros
+
+A caixa de busca no topo (atalho `/` ou `Ctrl+K`; `Esc` limpa) pesquisa em todo o pool —
+caminho, nome, tipo, tamanho, data e conta — sem acento e sem diferenciar maiúsculas.
+A digitação é instantânea (o índice de arquivos já está no navegador) e combina:
+
+- **palavras** — todas precisam aparecer no caminho: `relatorio 2025`
+- **frase exata** — entre aspas: `"nota fiscal"`
+- **exclusão** — prefixo `-`: `nota -tmp`, `-*.bak`
+- **glob** — `*`, `?` e `{a,b}` no nome do arquivo: `*.txt`, `foto-??.jpg`,
+  `*.{png,jpg}`, `captura*`; com `/` o glob vale no caminho relativo: `pasta/*.pdf`
+- **operadores** (pt/en):
+  - `type:pdf` / `tipo:imagem` — `image, video, audio, pdf, doc, sheet, slides,
+    archive, code, text, exe, other`; aceita lista: `type:pdf,doc`
+  - `ext:pdf,txt` / `extensao:` — lista de extensões (OU, não E)
+  - `size:>10mb`, `size:1mb..100mb`, `size:<=500kb` / `tamanho:`
+  - `after:2025`, `after:2025-06`, `after:2025-06-15`, `after:30d` / `depois:` / `from:`
+  - `before:2025-01-01`, `before:90d` / `antes:` / `to:` (exclusivo: estritamente mais
+    antigo que a data)
+  - `account:gmail` / `conta:` — filtra por e-mail da conta que hospeda
+  - `in:/pasta` / `em:` / `folder:` / `pasta:` — restringe a uma pasta (e subpastas)
+- **filtros da barra** (visível em buscas e em **Recentes**): tipo de arquivo, faixa de
+  tamanho (pequeno `< 1 MB`, médio `1–100 MB`, grande `> 100 MB`, enorme `≥ 1 GB`), data
+  de modificação (hoje, 7/30/90 dias, este ano) e ordenação (relevância, nome, modificado,
+  tamanho — com botão para inverter).
+- **resultados** — a contagem mostra "X de Y resultado(s)"; a lista carrega 300 por vez com
+  botão **mostrar mais**; os termos digitados aparecem destacados no nome; ao começar uma
+  busca a ordenação vira **relevância** (nome exato > começa com > contém > caminho > pasta)
+  e volta para nome ao limpar. Layout e ordenação ficam salvos no navegador.
+
 ## 6. Usando a CLI
 
 ```powershell
@@ -297,6 +327,10 @@ no navegador (ou um DNS rebinding) tente falar com ele. Camadas aplicadas em
 | download forçado | `/files/download` responde sempre com `Content-Disposition: attachment` e `Content-Security-Policy: sandbox` — um HTML/JS hospedado no Drive não executa no contexto do daemon |
 | preview inline controlado | `/files/preview` só serve tipos seguros: imagem/vídeo/áudio/PDF e texto/código/HTML como `text/plain; charset=utf-8` com `CSP: sandbox` (SVG também sandbox); tipos desconhecidos recebem `415`; PDF vai sem sandbox só porque o viewer do Chrome recusa carregar sob ele. `Range` é repassado ao Drive (206/416) |
 | miniaturas | `/files/thumb` busca o `thumbnailLink` no Drive com o token da conta (nunca expõe token ao browser), valida tamanho 48–1024, cacheia em memória (1 h / 5 min negativo) e devolve `404` quando não há miniatura |
+| logs sem segredo | o logger do Fastify redige `authorization`/`cookie` e troca a URL de `/auth/callback` por `/auth/callback` sem query — `code` e `state` nunca caem no log |
+| `filename*` RFC 5987 | `Content-Disposition` escapa `' ( ) *` além do `encodeURIComponent` (o `encodeURIComponent` deixa esses caracteres crus, o que quebra o header) |
+| headers em stream | `serveStream` usa `reply.hijack()` e por isso repete `nosniff`, `CORP`, `Referrer-Policy` e `CSP: sandbox` inline (fora PDF) no próprio writeHead |
+| origem cruzada | além do `Origin`, `Sec-Fetch-Site: cross-site` é rejeitado mesmo sem `Origin`; cliente CLI (sem nenhum dos dois headers) continua permitido |
 | erros sem vazamento | handler global devolve `500 genérico` ao cliente e loga o detalhe só no console do daemon |
 | caminhos validados | `normalizePath` rejeita `..`, NUL/controle, segmentos > 255 bytes e caminho > 4096; `encodeURIComponent` em ids da Drive API |
 | LIKE escapado | buscas e `affinity` usam `ESCAPE '\'` — `%` e `_` digitados não viram curinga |

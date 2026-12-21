@@ -128,6 +128,98 @@ a {
   font: inherit;
 }
 
+.search-clear {
+  padding: 2px;
+  margin: -2px -4px -2px 0;
+}
+
+.search-kbd {
+  font-family: var(--mono);
+  font-size: 11px;
+  line-height: 1.5;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 0 6px;
+  color: var(--muted);
+}
+
+/* ---------- search filters ---------- */
+.filter-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.filter-bar .select {
+  padding: 6px 10px;
+  font-size: 13px;
+  max-width: 200px;
+}
+
+.filter-count {
+  font-family: var(--mono);
+  margin-left: 4px;
+}
+
+.filter-spacer {
+  flex: 1;
+}
+
+.sort-wrap {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.sort-wrap .select {
+  max-width: 160px;
+}
+
+.sort-wrap .icon-btn {
+  font-family: var(--mono);
+  font-size: 13px;
+  width: 30px;
+  height: 30px;
+  justify-content: center;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+}
+
+mark {
+  background: color-mix(in srgb, var(--accent) 30%, transparent);
+  color: inherit;
+  border-radius: 3px;
+  padding: 0 1px;
+}
+
+.load-more {
+  display: flex;
+  justify-content: center;
+  padding: 4px 0 12px;
+}
+
+/* ---------- duplicate groups ---------- */
+.dup-group {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 8px 0;
+  border-top: 1px solid var(--border);
+}
+
+.dup-row {
+  gap: 8px;
+}
+
+.dup-row .cell-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .topactions {
   margin-left: auto;
   display: flex;

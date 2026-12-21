@@ -13,6 +13,15 @@ export interface LargestRow extends FileRow {
   account_email: string;
 }
 
+export interface DuplicateGroup {
+  sha256: string;
+  size: number;
+  count: number;
+  /** bytes that could be freed by deleting all but one copy */
+  wasted: number;
+  files: { path: string; account: string }[];
+}
+
 export function latestFile(db: Db, virtualPath: string): FileRow | undefined {
   return (
     (db
@@ -172,6 +181,43 @@ export function renameFile(db: Db, from: string, to: string): FileRow {
   if (folderPathExists(db, to)) throw new PoolError(409, `já existe uma pasta em ${to}`);
   db.prepare("UPDATE files SET virtual_path = ?, path_locked = 1 WHERE id = ?").run(to, row.id);
   return { ...row, virtual_path: to, path_locked: 1 };
+}
+
+/**
+ * Active rows sharing a non-empty sha256, fattest wasted space first. Only files uploaded
+ * through the pool carry a hash (synced rows have an empty sha256), so this reports
+ * duplicates the pool itself created.
+ */
+export function listDuplicates(db: Db, limit = 100): DuplicateGroup[] {
+  const groups = db
+    .prepare(
+      `SELECT sha256, MAX(size) AS size, COUNT(*) AS count
+       FROM files
+       WHERE deleted_at IS NULL AND sha256 IS NOT NULL AND sha256 != ''
+       GROUP BY sha256
+       HAVING COUNT(*) > 1
+       ORDER BY (COUNT(*) - 1) * MAX(size) DESC
+       LIMIT ?`,
+    )
+    .all(limit) as unknown as { sha256: string; size: number; count: number }[];
+  if (groups.length === 0) return [];
+  const members = db.prepare(
+    `SELECT f.virtual_path AS path, a.email AS account
+     FROM files f JOIN accounts a ON a.id = f.account_id
+     WHERE f.deleted_at IS NULL AND f.sha256 = ?
+     ORDER BY f.virtual_path`,
+  );
+  return groups.map((g) => {
+    const size = Number(g.size);
+    const count = Number(g.count);
+    return {
+      sha256: g.sha256,
+      size,
+      count,
+      wasted: (count - 1) * size,
+      files: members.all(g.sha256) as unknown as { path: string; account: string }[],
+    };
+  });
 }
 
 export function listLargest(db: Db, accountId: number | undefined, limit: number): LargestRow[] {

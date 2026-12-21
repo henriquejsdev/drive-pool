@@ -155,6 +155,41 @@ Reconecte com `npm run cli -- connect` (ou **conectar conta** na UI).
 | "Este app está bloqueado" | admin do Workspace bloqueou apps de terceiros | Use público Interno ou libere o app no Admin Console |
 | Tela de consentimento sem a caixa do Drive | consentimento granular | marcar a caixa; sem ela a conta fica `reauth` |
 
+### 4.4 Usando como open source: cada um com seu OAuth client
+
+O drive-pool não distribui um `client_secret` próprio — e não deve. Quem roda cria o seu:
+
+1. Google Cloud Console → novo projeto → ative a **Google Drive API**.
+2. **Google Auth Platform → Primeiros passos / Público-alvo**: tipo **Externo**; adicione o
+   seu e-mail como testador (se ficar em "Testando") ou publique o app em **Em produção**
+   (recomendado: em "Testando" o refresh token expira em 7 dias).
+3. **Acesso a dados**: adicione `https://www.googleapis.com/auth/drive` e
+   `https://www.googleapis.com/auth/userinfo.email`.
+4. **Clientes → Criar cliente → Aplicativo para computador (Desktop)** → copie ID e secret
+   para o `.env` (`GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`).
+5. `npm run cli -- connect` e conclua no navegador.
+
+O que esperar do Google nesse arranjo:
+
+- **Aviso "Google não verificou este app"** — aparece porque o escopo `drive` é restrito e
+  o app é Externo sem verificação. Para um client criado por você mesmo, é inofensivo:
+  **Avançado → Acessar drive-pool (não seguro)** e marque a caixa do Google Drive. A
+  verificação oficial exige domínio próprio, página inicial, política de privacidade, vídeo
+  de demonstração e avaliação de segurança CASA (paga, anual) — não vale a pena para um
+  app local.
+- **Limite de 100 usuários** — apps Externos não verificados com escopos restritos ficam
+  limitados a ~100 contas autorizadas no total; como cada pessoa usa o próprio client, o
+  limite é por client e nunca encosta.
+- **Sem aviso nenhum** — contas Google Workspace podem criar o projeto dentro da
+  organização e escolher público **Interno** (a opção "Tornar interno" fica disponível;
+  em conta Gmail pessoal ela vem desabilitada).
+- **Erro "acesso bloqueado"** — o app está em "Testando" e a conta não está na lista de
+  testadores; publique ou adicione a conta.
+
+Se um dia o projeto quiser um client único para todo mundo, aí sim entram verificação
+Google + CASA; até lá, o modelo "traga o seu client" é o que mantém o projeto seguro e
+fora do radar do Google.
+
 ---
 
 ## 5. O que realmente derruba ou suspende conta Google (e como evitar)

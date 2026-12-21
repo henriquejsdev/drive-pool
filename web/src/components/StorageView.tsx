@@ -2,10 +2,12 @@
 import { useEffect, useMemo, useState } from "react";
 import {
   type Account,
+  type DuplicateGroup,
   type LargestEntry,
   type SyncReport,
   downloadUrl,
   formatBytes,
+  listDuplicates,
   listLargest,
 } from "../api.ts";
 import { fileType } from "../filetypes.ts";
@@ -38,6 +40,26 @@ export function StorageView({ accounts, onDisconnect, onRefresh, onConnect, onSy
   const [largest, setLargest] = useState<LargestEntry[]>([]);
   const [topLoading, setTopLoading] = useState(true);
   const [topTick, setTopTick] = useState(0);
+  const [duplicates, setDuplicates] = useState<DuplicateGroup[]>([]);
+  const [dupLoading, setDupLoading] = useState(true);
+
+  useEffect(() => {
+    let alive = true;
+    setDupLoading(true);
+    listDuplicates(100)
+      .then((rows) => {
+        if (alive) {
+          setDuplicates(rows);
+          setDupLoading(false);
+        }
+      })
+      .catch(() => {
+        if (alive) setDupLoading(false);
+      });
+    return () => {
+      alive = false;
+    };
+  }, [topTick]);
 
   useEffect(() => {
     let alive = true;
@@ -258,6 +280,53 @@ export function StorageView({ accounts, onDisconnect, onRefresh, onConnect, onSy
                 ))}
               </tbody>
             </table>
+          </>
+        )}
+      </section>
+
+      <section className="card">
+        <div className="section-head">
+          <div>
+            <h3>{t("duplicatesTitle")}</h3>
+            <small className="muted">{t("duplicatesHint")}</small>
+          </div>
+        </div>
+        {dupLoading && duplicates.length === 0 ? (
+          <p className="muted">{t("loading")}</p>
+        ) : duplicates.length === 0 ? (
+          <p className="muted">{t("duplicatesNone")}</p>
+        ) : (
+          <>
+            <p className="muted small">
+              {t("duplicatesWasted", {
+                groups: duplicates.length,
+                copies: duplicates.reduce((s, g) => s + g.count - 1, 0),
+                size: formatBytes(duplicates.reduce((s, g) => s + g.wasted, 0)),
+              })}
+            </p>
+            {duplicates.map((g) => (
+              <div key={g.sha256} className="dup-group">
+                <div className="muted small">
+                  {t("duplicatesCount", { n: g.count, size: formatBytes(g.size) })} ·{" "}
+                  <span className="chip">{g.sha256.slice(0, 12)}</span>
+                </div>
+                {g.files.map((f) => (
+                  <div key={f.path} className="kv dup-row">
+                    <span className="cell-name" title={f.path}>
+                      {f.path}
+                    </span>
+                    <span className="chip">{f.account}</span>
+                    <button
+                      className="icon-btn danger"
+                      title={t("deleteFile")}
+                      onClick={() => onTrash(f.path)}
+                    >
+                      <Icon name="trash" />
+                    </button>
+                  </div>
+                ))}
+              </div>
+            ))}
           </>
         )}
       </section>

@@ -79,6 +79,9 @@ CREATE INDEX IF NOT EXISTS idx_files_path ON files(virtual_path);
 CREATE INDEX IF NOT EXISTS idx_files_account ON files(account_id);
 CREATE INDEX IF NOT EXISTS idx_files_drive ON files(account_id, drive_file_id);
 CREATE INDEX IF NOT EXISTS idx_files_deleted ON files(deleted_at);
+-- partial indexes: the hot lookups only ever see live rows (latestFile, prefix listing, dupes)
+CREATE INDEX IF NOT EXISTS idx_files_live_path ON files(virtual_path) WHERE deleted_at IS NULL;
+CREATE INDEX IF NOT EXISTS idx_files_live_sha ON files(sha256) WHERE deleted_at IS NULL;
 
 CREATE TABLE IF NOT EXISTS folders (
   virtual_path TEXT PRIMARY KEY,
