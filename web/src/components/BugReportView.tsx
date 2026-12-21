@@ -43,6 +43,9 @@ export function BugReportView({ prefs }: { prefs: Prefs }) {
 
   return (
     <div className="view">
+      <div className="toolbar">
+        <h1>{t("navBug")}</h1>
+      </div>
       <section className="card">
         <h3>{t("bugTab")}</h3>
         <label className="field">

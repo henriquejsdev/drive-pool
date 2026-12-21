@@ -1,5 +1,5 @@
 // language: TypeScript, file: web/src/App.tsx
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
   type Account,
   type FileEntry,
@@ -10,30 +10,33 @@ import {
   listAccounts,
   listFiles,
 } from "./api.ts";
-import { AccountsPanel } from "./components/AccountsPanel.tsx";
 import { BugReportView } from "./components/BugReportView.tsx";
-import { FileBrowser } from "./components/FileBrowser.tsx";
+import { DriveView } from "./components/DriveView.tsx";
+import { Icon } from "./components/Icon.tsx";
 import { SettingsView } from "./components/SettingsView.tsx";
+import { Sidebar, type View } from "./components/Sidebar.tsx";
+import { StorageView } from "./components/StorageView.tsx";
 import { type QueueItem, UploadQueue } from "./components/UploadQueue.tsx";
 import { LangContext, useT } from "./i18n.ts";
 import { type Prefs, applyPrefs, loadPrefs, savePrefs } from "./prefs.ts";
 
-type Tab = "files" | "settings" | "report";
-
 function joinPath(dir: string[], name: string): string {
-  return "/" + [...dir, name].join("/");
+  const clean = name.replaceAll("\\", "/").replace(/^\/+/, "");
+  return `/${[...dir, ...clean.split("/").filter(Boolean)].join("/")}`;
 }
 
 export default function App() {
   const [prefs, setPrefs] = useState<Prefs>(() => loadPrefs());
   const t = useT();
-  const [tab, setTab] = useState<Tab>("files");
+  const [view, setView] = useState<View>("drive");
   const [accounts, setAccounts] = useState<Account[]>([]);
   const [files, setFiles] = useState<FileEntry[]>([]);
   const [queue, setQueue] = useState<QueueItem[]>([]);
   const [cwd, setCwd] = useState<string[]>([]);
   const [search, setSearch] = useState("");
   const [error, setError] = useState<string | null>(null);
+  const fileInputRef = useRef<HTMLInputElement>(null);
+  const folderInputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
     applyPrefs(prefs);
@@ -66,7 +69,8 @@ export default function App() {
   const upload = useCallback(
     (file: File) => {
       const id = crypto.randomUUID();
-      const target = joinPath(cwd, file.name);
+      const relative = (file as File & { webkitRelativePath?: string }).webkitRelativePath;
+      const target = joinPath(cwd, relative && relative.length > 0 ? relative : file.name);
       setQueue((q) => [
         ...q,
         { id, name: file.name, target, size: file.size, progress: 0, status: "uploading" },
@@ -157,6 +161,27 @@ export default function App() {
     void refreshAccounts();
   };
 
+  const newFolder = () => {
+    const name = window.prompt(t("folderNamePrompt"));
+    if (!name) return;
+    const clean = name.trim().replaceAll("/", "-");
+    if (!clean) return;
+    setCwd([...cwd, clean]);
+    setView("drive");
+  };
+
+  const driveProps = {
+    files,
+    cwd,
+    setCwd,
+    search,
+    accounts,
+    onDelete: remove,
+    onDropFiles: upload,
+    onNewFolder: newFolder,
+    onUploadFile: () => fileInputRef.current?.click(),
+  } as const;
+
   return (
     <LangContext.Provider value={prefs.lang}>
       <div className="app">
@@ -164,71 +189,84 @@ export default function App() {
           <div className="brand">
             <span className="dot" /> drive-pool
           </div>
-          <nav className="tabs">
-            <TabButton id="files" tab={tab} setTab={setTab} />
-            <TabButton id="settings" tab={tab} setTab={setTab} />
-            <TabButton id="report" tab={tab} setTab={setTab} />
-          </nav>
-          {tab === "files" && (
+          <div className="topsearch">
+            <Icon name="search" />
             <input
-              className="search"
               placeholder={t("searchPlaceholder")}
               value={search}
               onChange={(e) => setSearch(e.target.value)}
             />
-          )}
-          <button className="btn" onClick={connect}>
-            {t("connectAccount")}
-          </button>
+          </div>
+          <div className="topactions">
+            <button className="btn" onClick={connect}>
+              <Icon name="plus" /> {t("connectAccount")}
+            </button>
+          </div>
         </header>
 
         {error && (
           <div className="banner error">
             <span>{error}</span>
-            <button className="icon" onClick={() => setError(null)}>
-              ×
+            <button className="icon-btn" onClick={() => setError(null)}>
+              <Icon name="x" />
             </button>
           </div>
         )}
 
-        <div className="layout">
-          <AccountsPanel
+        <div className="shell">
+          <Sidebar
+            view={view}
+            setView={setView}
             accounts={accounts}
-            onDisconnect={disconnect}
-            onRefresh={() => void refreshAccounts(true)}
+            onNewFolder={newFolder}
+            onUploadFile={() => fileInputRef.current?.click()}
+            onUploadFolder={() => folderInputRef.current?.click()}
           />
-          <main className="main">
-            {tab === "files" && (
-              <>
-                <FileBrowser
-                  files={files}
-                  cwd={cwd}
-                  setCwd={setCwd}
-                  search={search}
-                  onDelete={remove}
-                  onDropFiles={upload}
-                />
-                <UploadQueue
-                  items={queue}
-                  onClear={() => setQueue((q) => q.filter((it) => it.status === "uploading"))}
-                />
-              </>
+
+          <main className="content">
+            {view === "drive" && <DriveView {...driveProps} mode="browse" />}
+            {view === "recent" && <DriveView {...driveProps} mode="recent" />}
+            {view === "storage" && (
+              <StorageView
+                accounts={accounts}
+                onDisconnect={disconnect}
+                onRefresh={() => void refreshAccounts(true)}
+                onConnect={connect}
+              />
             )}
-            {tab === "settings" && <SettingsView prefs={prefs} setPrefs={setPrefs} />}
-            {tab === "report" && <BugReportView prefs={prefs} />}
+            {view === "settings" && <SettingsView prefs={prefs} setPrefs={setPrefs} />}
+            {view === "report" && <BugReportView prefs={prefs} />}
+            {(view === "drive" || view === "recent") && (
+              <UploadQueue
+                items={queue}
+                onClear={() => setQueue((q) => q.filter((it) => it.status === "uploading"))}
+              />
+            )}
           </main>
         </div>
+
+        <input
+          ref={fileInputRef}
+          type="file"
+          multiple
+          hidden
+          onChange={(e) => {
+            for (const f of Array.from(e.target.files ?? [])) upload(f);
+            e.target.value = "";
+          }}
+        />
+        <input
+          ref={folderInputRef}
+          type="file"
+          multiple
+          hidden
+          {...({ webkitdirectory: "" } as Record<string, string>)}
+          onChange={(e) => {
+            for (const f of Array.from(e.target.files ?? [])) upload(f);
+            e.target.value = "";
+          }}
+        />
       </div>
     </LangContext.Provider>
-  );
-}
-
-function TabButton({ id, tab, setTab }: { id: Tab; tab: Tab; setTab: (t: Tab) => void }) {
-  const t = useT();
-  const label = id === "files" ? t("files") : id === "settings" ? t("settings") : t("bugTab");
-  return (
-    <button className={`tab ${tab === id ? "active" : ""}`} onClick={() => setTab(id)}>
-      {label}
-    </button>
   );
 }

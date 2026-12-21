@@ -96,6 +96,9 @@ export function SettingsView({ prefs, setPrefs }: Props) {
 
   return (
     <div className="view">
+      <div className="toolbar">
+        <h1>{t("navSettings")}</h1>
+      </div>
       {error && <div className="banner error">{error}</div>}
 
       <section className="card">
