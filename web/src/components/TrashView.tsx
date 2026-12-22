@@ -13,7 +13,7 @@ import {
   restoreTrash,
 } from "../api.ts";
 import { fileType } from "../filetypes.ts";
-import { useLang, useT } from "../i18n.ts";
+import { LANG_LOCALE, useLang, useT } from "../i18n.ts";
 import { Icon } from "./Icon.tsx";
 
 interface Props {
@@ -34,7 +34,7 @@ export function TrashView({ accounts, onChanged }: Props) {
 
   const dateFmt = useMemo(
     () =>
-      new Intl.DateTimeFormat(lang === "pt" ? "pt-BR" : "en", {
+      new Intl.DateTimeFormat(LANG_LOCALE[lang], {
         day: "2-digit",
         month: "short",
         year: "numeric",

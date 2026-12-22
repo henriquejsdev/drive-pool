@@ -50,18 +50,18 @@ export interface ParsedQuery {
 }
 
 const KIND_ALIASES: Record<string, FileKind> = {
-  image: "image", imagem: "image", foto: "image", photo: "image", img: "image", picture: "image",
+  image: "image", imagem: "image", imagen: "image", foto: "image", photo: "image", img: "image", picture: "image",
   video: "video", filme: "video", movie: "video",
-  audio: "audio", music: "audio", musica: "audio", som: "audio",
+  audio: "audio", music: "audio", musica: "audio", musique: "audio", som: "audio", son: "audio",
   pdf: "pdf",
   doc: "doc", documento: "doc", document: "doc", word: "doc", docx: "doc",
-  sheet: "sheet", planilha: "sheet", spreadsheet: "sheet", excel: "sheet", xls: "sheet",
-  slides: "slides", apresentacao: "slides", presentation: "slides", powerpoint: "slides", ppt: "slides",
-  archive: "archive", zip: "archive", compactado: "archive", rar: "archive", "7z": "archive",
+  sheet: "sheet", planilha: "sheet", hoja: "sheet", feuille: "sheet", spreadsheet: "sheet", excel: "sheet", xls: "sheet",
+  slides: "slides", apresentacao: "slides", presentacion: "slides", presentation: "slides", powerpoint: "slides", ppt: "slides",
+  archive: "archive", zip: "archive", compactado: "archive", comprimido: "archive", rar: "archive", "7z": "archive",
   code: "code", codigo: "code", source: "code",
-  text: "text", texto: "text", txt: "text",
-  exe: "exe", executavel: "exe", executable: "exe", app: "exe",
-  other: "other", outro: "other",
+  text: "text", texto: "text", texte: "text", txt: "text",
+  exe: "exe", executavel: "exe", ejecutable: "exe", executable: "exe", app: "exe",
+  other: "other", outro: "other", otro: "other", autre: "other",
 };
 
 export function normalizeSearch(s: string): string {
@@ -107,6 +107,7 @@ const SIZE_UNITS: Record<string, number> = {
   m: 1024 ** 2, mb: 1024 ** 2, mib: 1024 ** 2,
   g: 1024 ** 3, gb: 1024 ** 3, gib: 1024 ** 3,
   t: 1024 ** 4, tb: 1024 ** 4, tib: 1024 ** 4,
+  mo: 1024 ** 2, go: 1024 ** 3, to: 1024 ** 4,
 };
 
 export function parseSize(input: string): number | null {
@@ -220,29 +221,29 @@ export function parseQuery(input: string): ParsedQuery {
             q.globs.push(compileGlob(`*.{${exts.join(",")}}`));
             continue;
           }
-        } else if (key === "size" || key === "tamanho") {
+        } else if (key === "size" || key === "tamanho" || key === "tamano" || key === "taille") {
           const bounds = parseSizeOp(val);
           if (bounds) {
             if (bounds.min !== undefined) q.minSize = Math.max(q.minSize ?? 0, bounds.min);
             if (bounds.max !== undefined) q.maxSize = Math.min(q.maxSize ?? Infinity, bounds.max);
             continue;
           }
-        } else if (key === "after" || key === "depois" || key === "from") {
+        } else if (key === "after" || key === "depois" || key === "despues" || key === "apres" || key === "from") {
           const at = parseDateOp(val);
           if (at !== null) {
             q.after = Math.max(q.after ?? 0, at);
             continue;
           }
-        } else if (key === "before" || key === "antes" || key === "to") {
+        } else if (key === "before" || key === "antes" || key === "avant" || key === "to") {
           const at = parseDateOp(val);
           if (at !== null) {
             q.before = Math.min(q.before ?? Infinity, at);
             continue;
           }
-        } else if (key === "account" || key === "conta") {
+        } else if (key === "account" || key === "conta" || key === "cuenta" || key === "compte") {
           q.accounts.push(normalizeSearch(val));
           continue;
-        } else if (key === "in" || key === "em" || key === "folder" || key === "pasta") {
+        } else if (key === "in" || key === "em" || key === "en" || key === "folder" || key === "pasta" || key === "carpeta" || key === "dans" || key === "dossier") {
           const clean = normalizeSearch(val).replace(/\/+$/, "");
           q.inFolder = clean.startsWith("/") ? clean : `/${clean}`;
           continue;

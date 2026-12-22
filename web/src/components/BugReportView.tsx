@@ -60,7 +60,7 @@ export function BugReportView({ prefs }: { prefs: Prefs }) {
         <h3>{t("bugTab")}</h3>
         <label className="field">
           <span>{t("bugTitle")}</span>
-          <input value={title} onChange={(e) => setTitle(e.target.value)} placeholder="ex: upload trava em 0%" />
+          <input value={title} onChange={(e) => setTitle(e.target.value)} placeholder={t("bugTitlePlaceholder")} />
         </label>
         <label className="field">
           <span>{t("bugDescribe")}</span>

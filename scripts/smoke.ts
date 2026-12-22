@@ -217,6 +217,10 @@ assert.deepEqual(run("nota before:2025-05-01"), ["/tmp/nota.tmp"]);
 assert.deepEqual(run("before:2025-01-01"), ["/fotos/Férias (2).JPG"]); // before is exclusive
 assert.equal(run("after:2025-06-01").length, 2); // modifiedAt == boundary counts as after
 assert.equal(run("-*.tmp").length, 3); // negated glob excludes the temp file
+assert.deepEqual(run("tamano:>10mb"), ["/docs/nota.pdf"]); // Spanish size alias
+assert.equal(run("cuenta:gmail").length, 3); // Spanish account alias
+assert.deepEqual(run("dans:/docs *.txt"), ["/docs/nota.txt"]); // French folder alias
+assert.equal(run("apres:2025-05-01 nota").length, 2); // French date alias
 const rel = indexFiles([
   { path: "/archive/nota.txt", mime: "text/plain", size: 1, account: "a@b", createdAt: 1 },
   { path: "/nota.txt", mime: "text/plain", size: 1, account: "a@b", createdAt: 1 },

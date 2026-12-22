@@ -153,6 +153,7 @@ export function applyPrefs(prefs: Prefs): void {
   el.dataset.density = prefs.density;
   el.dataset.font = prefs.font;
   el.dataset.motion = prefs.reduceMotion ? "reduce" : "full";
+  el.lang = prefs.lang;
 
   s.setProperty("--accent", prefs.accent);
   s.setProperty("--accent-ink", inkOn(prefs.accent));

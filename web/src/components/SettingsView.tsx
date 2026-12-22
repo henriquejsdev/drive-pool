@@ -9,7 +9,7 @@ import {
   getUpdate,
   saveSettings,
 } from "../api.ts";
-import { useT } from "../i18n.ts";
+import { LANG_FLAGS, LANG_NAMES, LANGS, useT } from "../i18n.ts";
 import {
   ACCENT_PRESETS,
   DEFAULT_PREFS,
@@ -73,7 +73,7 @@ export function SettingsView({ prefs, setPrefs }: Props) {
   };
 
   const runApply = async () => {
-    if (!window.confirm("aplicar a atualização e reiniciar o daemon agora?")) return;
+    if (!window.confirm(t("applyConfirm"))) return;
     setBusy("apply");
     setError(null);
     try {
@@ -147,10 +147,15 @@ export function SettingsView({ prefs, setPrefs }: Props) {
             </select>
           </label>
           <label className="field">
-            <span>{t("language")}</span>
+            <span>
+              {LANG_FLAGS[prefs.lang]} {t("language")}
+            </span>
             <select value={prefs.lang} onChange={(e) => set("lang", e.target.value as Prefs["lang"])}>
-              <option value="pt">Português (Brasil)</option>
-              <option value="en">English</option>
+              {LANGS.map((l) => (
+                <option key={l} value={l}>
+                  {LANG_FLAGS[l]} {LANG_NAMES[l]}
+                </option>
+              ))}
             </select>
           </label>
         </div>

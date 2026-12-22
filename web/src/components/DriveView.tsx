@@ -11,7 +11,7 @@ import {
   thumbUrl,
 } from "../api.ts";
 import { type FileKind, canPreview, canThumb, fileType } from "../filetypes.ts";
-import { type StringKey, useLang, useT } from "../i18n.ts";
+import { LANG_LOCALE, type StringKey, useLang, useT } from "../i18n.ts";
 import {
   effectiveDate,
   highlightParts,
@@ -244,7 +244,7 @@ export function DriveView({
 
   const dateFmt = useMemo(
     () =>
-      new Intl.DateTimeFormat(lang === "pt" ? "pt-BR" : "en", {
+      new Intl.DateTimeFormat(LANG_LOCALE[lang], {
         day: "2-digit",
         month: "short",
         year: "numeric",
