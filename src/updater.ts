@@ -3,7 +3,8 @@
 //  swap app files with a backup. User data (db, tokens, .env) is never touched. tar.exe
 //  ships with Windows 10+, so no unzip dependency.*
 import { spawn } from "node:child_process";
-import { existsSync } from "node:fs";
+import { createPublicKey, verify as verifySignature } from "node:crypto";
+import { createWriteStream, existsSync } from "node:fs";
 import { appendFile, cp, mkdir, mkdtemp, readdir, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -40,15 +41,39 @@ export interface UpdateState {
   error?: string;
 }
 
+interface GitHubAsset {
+  name: string;
+  browser_download_url: string;
+}
+
 interface GitHubRelease {
   tag_name: string;
   body: string | null;
   html_url: string;
   tarball_url: string;
+  assets?: GitHubAsset[];
 }
 
 function normalize(tag: string): string {
   return tag.replace(/^v/i, "");
+}
+
+/**
+ * Ed25519 check: `signatureB64` over `data`, `publicKeyB64` as SPKI DER in base64.
+ * Exported so smoke can prove it accepts the real bytes and rejects tampering.
+ */
+export function verifyRelease(data: Buffer, signatureB64: string, publicKeyB64: string): boolean {
+  try {
+    const key = createPublicKey({
+      key: Buffer.from(publicKeyB64, "base64"),
+      format: "der",
+      type: "spki",
+    });
+    const sig = Buffer.from(signatureB64, "base64");
+    return sig.length === 64 && verifySignature(null, data, key, sig);
+  } catch {
+    return false;
+  }
 }
 
 export function isNewer(candidate: string, current: string): boolean {
@@ -166,16 +191,46 @@ export class Updater {
     const release = await this.#release(s.repo);
     if (!release) return { ...s, error: "release sumiu do GitHub" };
 
+    // fail closed: an update is code execution, so it only ships with a verified signature
+    const pubkey = process.env.DRIVE_POOL_UPDATE_PUBKEY?.trim();
+    if (!pubkey) {
+      throw new PoolError(
+        412,
+        "DRIVE_POOL_UPDATE_PUBKEY não configurada: atualização não é baixada sem verificação de assinatura",
+      );
+    }
+    const assets = release.assets ?? [];
+    const asset = assets.find((a) => /\.tar\.gz$/.test(a.name));
+    const sigAsset = asset && assets.find((a) => a.name === `${asset.name}.sig`);
+    if (!asset || !sigAsset) {
+      throw new PoolError(
+        412,
+        "release sem tarball assinado (.tar.gz + .sig); publique com npx tsx scripts/release.ts",
+      );
+    }
+
     const work = await mkdtemp(join(tmpdir(), "drive-pool-update-"));
-    const tarball = join(work, "release.tar.gz");
-    const res = await fetch(release.tarball_url, { headers: this.#headers(), redirect: "follow" });
-    if (!res.ok || !res.body) throw new PoolError(502, `download do release: ${res.status}`);
-    await pipeline(
-      Readable.fromWeb(res.body as never),
-      (await import("node:fs")).createWriteStream(tarball),
-    );
-    await this.stageFromTarball(s.latest, tarball);
+    try {
+      const tarball = join(work, "release.tar.gz");
+      const sigFile = join(work, "release.tar.gz.sig");
+      await this.#download(asset.browser_download_url, tarball);
+      await this.#download(sigAsset.browser_download_url, sigFile);
+      const signature = (await readFile(sigFile, "utf8")).trim();
+      const data = await readFile(tarball);
+      if (!verifyRelease(data, signature, pubkey)) {
+        throw new PoolError(502, "assinatura do release não confere; atualização recusada");
+      }
+      await this.stageFromTarball(s.latest, tarball);
+    } finally {
+      await rm(work, { recursive: true, force: true }).catch(() => undefined);
+    }
     return this.state();
+  }
+
+  async #download(url: string, dest: string): Promise<void> {
+    const res = await fetch(url, { headers: this.#headers(), redirect: "follow" });
+    if (!res.ok || !res.body) throw new PoolError(502, `download do release: ${res.status}`);
+    await pipeline(Readable.fromWeb(res.body as never), createWriteStream(dest));
   }
 
   // separated from stage() so tests can feed a local tarball without GitHub
@@ -183,10 +238,21 @@ export class Updater {
     const out = await mkdtemp(join(tmpdir(), "drive-pool-extract-"));
     await this.#tar(tarball, out);
     const entries = (await readdir(out)).filter((e) => !e.startsWith("."));
-    if (entries.length === 0) throw new PoolError(502, "release vazio");
+    if (entries.length !== 1) {
+      throw new PoolError(502, "release com mais de uma raiz; tarball inesperado");
+    }
     const stageRoot = join(out, entries[0]);
     if (!existsSync(join(stageRoot, "package.json"))) {
       throw new PoolError(502, "release sem package.json na raiz; tarball inesperado");
+    }
+    const pkg = JSON.parse(await readFile(join(stageRoot, "package.json"), "utf8")) as {
+      version?: string;
+    };
+    if (normalize(String(pkg.version ?? "")) !== normalize(version)) {
+      throw new PoolError(
+        502,
+        `release ${version} contém a versão ${pkg.version ?? "?"}; recusado`,
+      );
     }
     setRaw(this.#db, "update_staged", version);
     setRaw(this.#db, "update_stage_dir", stageRoot);
@@ -257,7 +323,7 @@ export class Updater {
 
   async #npmInstall(): Promise<void> {
     await new Promise<void>((resolve) => {
-      const child = spawn("npm", ["install", "--omit=dev"], {
+      const child = spawn("npm", ["install", "--omit=dev", "--ignore-scripts"], {
         cwd: this.#root,
         shell: true,
         windowsHide: true,

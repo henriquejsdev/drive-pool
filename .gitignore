@@ -8,3 +8,4 @@ logs/
 *.db-wal
 *.db-shm
 master.key
+release/

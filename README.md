@@ -48,6 +48,27 @@ Manual completo: [docs/MANUAL.md](docs/MANUAL.md). Segurança: [SECURITY.md](SEC
   incremental; guia de OAuth/limites/anti-bloqueio em [docs/GOOGLE-API.md](docs/GOOGLE-API.md).
 - **Updater** — releases do GitHub (repo privado com `GITHUB_TOKEN` no ambiente).
 
+### Releases assinadas
+
+O updater só aplica um release cuja assinatura Ed25519 confere com
+`DRIVE_POOL_UPDATE_PUBKEY` (no `.env`). Uma vez:
+
+```powershell
+npx tsx scripts/release.ts keygen   # cria a chave privada fora do repo e imprime a pública
+# cole a pública no .env: DRIVE_POOL_UPDATE_PUBKEY=...
+```
+
+A cada versão (depois de subir a versão no `package.json` e commitar):
+
+```powershell
+npx tsx scripts/release.ts          # gera release/drive-pool-<versão>.tar.gz + .sig
+gh release create v<versão> release/*.tar.gz release/*.tar.gz.sig --title "drive-pool <versão>" --notes "..."
+```
+
+Sem tarball assinado e `.sig` como assets do release, o daemon se recusa a baixar a
+atualização (o check continua funcionando). Guarde a chave privada com backup: sem ela
+não dá para assinar releases novos.
+
 ## Setup rápido
 
 ```powershell

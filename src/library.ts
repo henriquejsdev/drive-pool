@@ -57,12 +57,14 @@ export function insertFile(
     mime: string;
     version: number;
     mtime?: number;
+    /** pool uploads: the virtual path is the operator's, sync must never rewrite it */
+    pathLocked?: boolean;
   },
 ): FileRow {
   const res = db
     .prepare(
-      `INSERT INTO files (virtual_path, account_id, drive_file_id, size, sha256, mime, version, mtime, created_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      `INSERT INTO files (virtual_path, account_id, drive_file_id, size, sha256, mime, version, mtime, created_at, path_locked)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     )
     .run(
       input.virtualPath,
@@ -74,6 +76,7 @@ export function insertFile(
       input.version,
       input.mtime ?? Date.now(),
       Date.now(),
+      input.pathLocked ? 1 : 0,
     );
   return db.prepare("SELECT * FROM files WHERE id = ?").get(Number(res.lastInsertRowid)) as unknown as FileRow;
 }

@@ -2,10 +2,12 @@
 // *Dev smoke test of the core pieces that do not need Google: path rules, token vault
 //  roundtrip/tamper, index versioning. Run with `npx tsx scripts/smoke.ts`.*
 import assert from "node:assert/strict";
+import { generateKeyPairSync, sign } from "node:crypto";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { errorReason } from "../src/drive.ts";
+import { verifyRelease } from "../src/updater.ts";
 import { openDb } from "../src/db.ts";
 import {
   freePath,
@@ -227,6 +229,16 @@ const rel = indexFiles([
 ]);
 const relQ = parseQuery("nota");
 assert.ok(relevanceScore(rel[1], relQ) > relevanceScore(rel[0], relQ));
+
+// release signature: the real bytes verify, a flipped byte and a bogus key do not
+const { publicKey, privateKey } = generateKeyPairSync("ed25519");
+const spki = publicKey.export({ format: "der", type: "spki" }).toString("base64");
+const payload = Buffer.from("drive-pool signed release payload");
+const signature = sign(null, payload, privateKey).toString("base64");
+assert.equal(verifyRelease(payload, signature, spki), true);
+assert.equal(verifyRelease(Buffer.from("drive-pool signed release payloaX"), signature, spki), false);
+assert.equal(verifyRelease(payload, signature, "bm90LWEta2V5"), false);
+assert.equal(verifyRelease(payload, "AAAA", spki), false);
 
 // Drive error parsing (retry logic keys off this reason)
 assert.equal(

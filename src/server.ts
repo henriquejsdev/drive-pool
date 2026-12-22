@@ -529,6 +529,9 @@ app.put("/files", async (req, reply) => {
       sha256: hash.digest("hex"),
       mime,
       version,
+      // the Drive side has no matching folder tree (the namespace is virtual), so sync
+      // must not relocate this row to whatever path Drive reports
+      pathLocked: true,
     });
     if (previous) {
       markDeleted(db, previous.id, "version");

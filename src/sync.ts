@@ -97,26 +97,31 @@ export class SyncEngine {
     return (await res.json()) as T;
   }
 
-  async #listAll(token: string): Promise<RemoteFile[]> {
+  async #listAll(token: string): Promise<{ files: RemoteFile[]; incomplete: boolean }> {
     const all: RemoteFile[] = [];
+    let incomplete = false;
     let pageToken: string | undefined;
     do {
       const params = new URLSearchParams({
         q: "trashed = false",
-        fields: "nextPageToken, files(id,name,mimeType,parents,size,modifiedTime)",
+        fields: "nextPageToken, incompleteSearch, files(id,name,mimeType,parents,size,modifiedTime)",
         pageSize: "1000",
         includeItemsFromAllDrives: "true",
         supportsAllDrives: "true",
       });
       if (pageToken) params.set("pageToken", pageToken);
-      const body = await this.#getJson<{ files?: RemoteFile[]; nextPageToken?: string }>(
-        token,
-        `${API}/files?${params}`,
-      );
+      const body = await this.#getJson<{
+        files?: RemoteFile[];
+        nextPageToken?: string;
+        incompleteSearch?: boolean;
+      }>(token, `${API}/files?${params}`);
+      // Drive may return a partial listing (large drive, shared drive, transient error);
+      // it is not safe to prune against it
+      if (body.incompleteSearch) incomplete = true;
       all.push(...(body.files ?? []));
       pageToken = body.nextPageToken;
     } while (pageToken);
-    return all;
+    return { files: all, incomplete };
   }
 
   async #startToken(token: string): Promise<string> {
@@ -149,7 +154,8 @@ export class SyncEngine {
   async #fullScan(account: AccountRow, token: string): Promise<SyncReport> {
     // capture the delta cursor BEFORE listing so nothing changed mid-scan is lost
     const startToken = await this.#startToken(token);
-    const remote = await this.#listAll(token);
+    const scanStartedAt = Date.now();
+    const { files: remote, incomplete } = await this.#listAll(token);
     const byId = new Map(remote.map((f) => [f.id, f]));
 
     let imported = 0;
@@ -175,17 +181,24 @@ export class SyncEngine {
 
       // prune: active rows whose remote file no longer exists on this account.
       // source 'drive' so a later restore inside Google Drive resurrects the row.
+      // A partial listing is not evidence of deletion, and rows created while the scan
+      // was running may simply not be in it yet, so neither is pruned.
       const live = new Set(remote.map((f) => f.id));
       const indexed = this.#db
-        .prepare("SELECT id, drive_file_id FROM files WHERE account_id = ? AND deleted_at IS NULL")
-        .all(account.id) as unknown as { id: number; drive_file_id: string }[];
+        .prepare(
+          "SELECT id, drive_file_id, created_at FROM files WHERE account_id = ? AND deleted_at IS NULL",
+        )
+        .all(account.id) as unknown as { id: number; drive_file_id: string; created_at: number }[];
       let removed = 0;
-      for (const row of indexed) {
-        if (!live.has(row.drive_file_id)) {
-          this.#db
-            .prepare("UPDATE files SET deleted_at = ?, trash_source = 'drive' WHERE id = ?")
-            .run(Date.now(), row.id);
-          removed++;
+      if (!incomplete) {
+        for (const row of indexed) {
+          if (Number(row.created_at) >= scanStartedAt) continue;
+          if (!live.has(row.drive_file_id)) {
+            this.#db
+              .prepare("UPDATE files SET deleted_at = ?, trash_source = 'drive' WHERE id = ?")
+              .run(Date.now(), row.id);
+            removed++;
+          }
         }
       }
       this.#db.exec("COMMIT");
