@@ -32,7 +32,7 @@ export function BugReportView({ prefs }: { prefs: Prefs }) {
 
   const issueUrl = status?.repoUrl
     ? `${status.repoUrl}/issues/new?title=${encodeURIComponent(title || "bug: ")}&body=${encodeURIComponent(
-        `### descrição\n${body}\n\n### diagnóstico\n\`\`\`\n${diagnostics}\n\`\`\`\n`,
+        `### ${t("reportDescription")}\n${body}\n\n### ${t("reportDiagnostics")}\n\`\`\`\n${diagnostics}\n\`\`\`\n`,
       )}`
     : null;
 
@@ -45,7 +45,7 @@ export function BugReportView({ prefs }: { prefs: Prefs }) {
   // full markdown report: paste it anywhere when the GitHub link 404s (private repo,
   // wrong account) instead of retyping title, description and diagnostics by hand
   const copyReport = async () => {
-    const md = `# ${title || "bug: "}\n\n${body}\n\n### diagnóstico\n\`\`\`\n${diagnostics}\n\`\`\`\n`;
+    const md = `# ${title || "bug: "}\n\n${body}\n\n### ${t("reportDiagnostics")}\n\`\`\`\n${diagnostics}\n\`\`\`\n`;
     await navigator.clipboard.writeText(md);
     setReportCopied(true);
     window.setTimeout(() => setReportCopied(false), 1500);

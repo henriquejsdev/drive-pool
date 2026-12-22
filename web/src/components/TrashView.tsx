@@ -79,7 +79,7 @@ export function TrashView({ accounts, onChanged }: Props) {
         res = await restoreTrash({ id: entry.id });
       } catch (err) {
         if (err instanceof ApiError && err.status === 502) {
-          if (!window.confirm(`${err.message}\n\nRestaurar só no índice?`)) return;
+          if (!window.confirm(`${err.message}\n\n${t("restoreIndexOnly")}`)) return;
           res = await restoreTrash({ id: entry.id, force: true });
         } else {
           throw err;
@@ -109,7 +109,7 @@ export function TrashView({ accounts, onChanged }: Props) {
         await purgeTrash({ id: entry.id });
       } catch (err) {
         if (err instanceof ApiError && err.status === 502) {
-          if (!window.confirm(`${err.message}\n\nRemover só do índice?`)) return;
+          if (!window.confirm(`${err.message}\n\n${t("removeIndexOnly")}`)) return;
           await purgeTrash({ id: entry.id, force: true });
         } else {
           throw err;

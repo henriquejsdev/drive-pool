@@ -26,7 +26,7 @@ import { Sidebar, type View } from "./components/Sidebar.tsx";
 import { StorageView } from "./components/StorageView.tsx";
 import { TrashView } from "./components/TrashView.tsx";
 import { type QueueItem, UploadQueue } from "./components/UploadQueue.tsx";
-import { LangContext, useT } from "./i18n.ts";
+import { LangContext, type StringKey, translate } from "./i18n.ts";
 import { type Prefs, applyPrefs, loadPrefs, savePrefs } from "./prefs.ts";
 
 function joinPath(dir: string[], name: string): string {
@@ -41,7 +41,13 @@ function parentOf(path: string): string {
 
 export default function App() {
   const [prefs, setPrefs] = useState<Prefs>(() => loadPrefs());
-  const t = useT();
+  // App renders the LangContext.Provider itself, so useT() here would read the default
+  // ("pt") from above the provider and leave the topbar forever in Portuguese
+  const t = useCallback(
+    (key: StringKey, vars?: Record<string, string | number>) =>
+      translate(prefs.lang, key, vars),
+    [prefs.lang],
+  );
   const [view, setView] = useState<View>("drive");
   const [accounts, setAccounts] = useState<Account[]>([]);
   const [files, setFiles] = useState<FileEntry[]>([]);
@@ -173,10 +179,10 @@ export default function App() {
           update({ status: "error", error: msg });
         }
       };
-      xhr.onerror = () => update({ status: "error", error: "sem conexão com o daemon" });
+      xhr.onerror = () => update({ status: "error", error: t("noDaemon") });
       xhr.send(file);
     },
-    [cwd, refreshAccounts, refreshFiles, refreshStatus],
+    [cwd, refreshAccounts, refreshFiles, refreshStatus, t],
   );
 
   const connect = async () => {
@@ -200,7 +206,7 @@ export default function App() {
       await disconnectAccount(account.id);
     } catch (err) {
       if (err instanceof ApiError && err.status === 409) {
-        if (!window.confirm(`${err.message}\n\nRemover a conta mesmo assim?`)) return;
+        if (!window.confirm(`${err.message}\n\n${t("forceRemoveAccount")}`)) return;
         try {
           await disconnectAccount(account.id, true);
         } catch (again) {
@@ -216,12 +222,12 @@ export default function App() {
   };
 
   const remove = async (path: string) => {
-    if (!window.confirm(`mover para a lixeira: ${path}?`)) return;
+    if (!window.confirm(t("moveToTrashConfirm", { path }))) return;
     try {
       await deleteFile(path);
     } catch (err) {
       if (err instanceof ApiError && err.status === 502) {
-        if (!window.confirm(`${err.message}\n\nRemover só do índice?`)) return;
+        if (!window.confirm(`${err.message}\n\n${t("removeIndexOnly")}`)) return;
         try {
           await deleteFile(path, true);
         } catch (again) {
@@ -460,15 +466,24 @@ export default function App() {
             }}
           >
             <div className="connect-modal">
-              <h3>{t("connectHelpTitle")}</h3>
-              <p>{t("connectHelpBody")}</p>
-              <p className="muted small">{t("connectHelpWhy")}</p>
+              <header className="connect-head">
+                <span className="connect-icon">
+                  <Icon name="info" size={20} />
+                </span>
+                <h3>{t("connectHelpTitle")}</h3>
+              </header>
+              <ol className="connect-steps">
+                <li>{t("connectStep1")}</li>
+                <li>{t("connectStep2")}</li>
+                <li>{t("connectStep3")}</li>
+              </ol>
+              <p className="muted small">{t("connectHelpWhyShort")}</p>
               <div className="row connect-actions">
                 <button className="btn ghost" onClick={() => setConnectUrl(null)}>
                   {t("cancel")}
                 </button>
                 <button className="btn" onClick={openConsent} autoFocus>
-                  {t("connectHelpContinue")}
+                  {t("connectHelpContinue")} <Icon name="external" size={14} />
                 </button>
               </div>
             </div>
