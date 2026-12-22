@@ -1,6 +1,7 @@
 # language: PowerShell, file: drive-pool.ps1
-# *Sobe o daemon escondido se ainda não estiver no ar e abre a UI em janela de app
-#  (Edge/Chrome --app), que se comporta como um aplicativo de verdade.*
+# *Abre a janela imediatamente: se o daemon ainda não está no ar, ela mostra splash.html
+#  (nome, ícone e barra), que consulta /health e se substitui pela UI quando o servidor
+#  responde. Se já está no ar, abre a UI direto, em janela de app (Edge/Chrome --app).*
 $ErrorActionPreference = "Stop"
 $root = Split-Path -Parent $MyInvocation.MyCommand.Path
 $logDir = Join-Path $root "logs"
@@ -13,6 +14,7 @@ trap {
 
 $port = 7331
 $url = "http://127.0.0.1:$port"
+$splash = Join-Path $root "splash.html"
 
 function Test-Daemon {
   try {
@@ -23,16 +25,12 @@ function Test-Daemon {
   }
 }
 
-if (-not (Test-Daemon)) {
+$daemonUp = Test-Daemon
+if (-not $daemonUp) {
   $log = Join-Path $logDir "daemon.log"
   Start-Process -WindowStyle Hidden -FilePath "cmd.exe" `
     -ArgumentList "/c", "npm run serve >> `"$log`" 2>&1" `
     -WorkingDirectory $root
-  $deadline = (Get-Date).AddSeconds(45)
-  while (-not (Test-Daemon)) {
-    if ((Get-Date) -gt $deadline) { throw "o daemon não respondeu em 45s - veja $log" }
-    Start-Sleep -Milliseconds 500
-  }
 }
 
 $candidates = @(
@@ -43,8 +41,11 @@ $candidates = @(
   "$env:LOCALAPPDATA\Google\Chrome\Application\chrome.exe"
 )
 $browser = $candidates | Where-Object { Test-Path $_ } | Select-Object -First 1
+
+# the splash is a local file, so it opens even with the daemon still booting
+$target = if ($daemonUp) { $url } else { "file:///" + ($splash -replace '\\', '/') }
 if ($browser) {
-  Start-Process -FilePath $browser -ArgumentList "--app=$url", "--window-size=1280,860"
+  Start-Process -FilePath $browser -ArgumentList "--app=$target", "--window-size=1280,860"
 } else {
-  Start-Process $url
+  Start-Process $target
 }

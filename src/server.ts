@@ -146,7 +146,9 @@ app.addHook("onSend", async (_req, reply, payload) => {
   reply.header("x-frame-options", "DENY");
   reply.header("referrer-policy", "no-referrer");
   reply.header("cross-origin-opener-policy", "same-origin");
-  reply.header("cross-origin-resource-policy", "same-origin");
+  if (reply.getHeader("cross-origin-resource-policy") === undefined) {
+    reply.header("cross-origin-resource-policy", "same-origin");
+  }
   reply.header("permissions-policy", "camera=(), microphone=(), geolocation=()");
   reply.header("content-security-policy", CSP);
   return payload;
@@ -238,6 +240,19 @@ function driveErrorText(err: unknown): string {
 }
 
 app.get("/health", async () => ({ ok: true }));
+
+// script-loadable ping for splash.html: it runs from file://, where fetch to the
+// daemon is cross-origin, but a <script src> is always allowed and onload means the
+// server answered. No data, no side effects.
+app.get("/ping", async (_req, reply) => {
+  reply
+    .type("text/javascript")
+    .header("cache-control", "no-store")
+    // the splash runs from file:// (origin "null") and must be able to load this
+    // script; the response carries no data, so cross-origin is safe here
+    .header("cross-origin-resource-policy", "cross-origin");
+  return "window.__dp_ping = (window.__dp_ping || 0) + 1;";
+});
 
 app.get("/status", async () => {
   const accounts = listAccounts(db);

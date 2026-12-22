@@ -1,0 +1,156 @@
+<!doctype html>
+<html lang="pt-BR">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>drive-pool</title>
+    <!-- *Static splash shown the moment the launcher runs, before the daemon is
+         listening. It polls /health and replaces itself with the real UI as soon as
+         the server answers, so the wait never shows a bare "connection refused".* -->
+    <style>
+      :root {
+        color-scheme: dark light;
+        --bg: #0e0f12;
+        --panel: #14161b;
+        --panel-3: #1f232b;
+        --border: #23262d;
+        --text: #d7dae0;
+        --muted: #8b919c;
+        --accent: #7ee081;
+      }
+      @media (prefers-color-scheme: light) {
+        :root {
+          --bg: #f7f8fa;
+          --panel: #ffffff;
+          --panel-3: #e7eaef;
+          --border: #e3e6eb;
+          --text: #1f2329;
+          --muted: #6b7280;
+          --accent: #2f7d4f;
+        }
+      }
+      * { box-sizing: border-box; }
+      html, body { height: 100%; margin: 0; }
+      body {
+        background: var(--bg);
+        color: var(--text);
+        font: 14px/1.5 system-ui, "Segoe UI", sans-serif;
+        display: grid;
+        place-items: center;
+        -webkit-user-select: none;
+        user-select: none;
+      }
+      main {
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        gap: 14px;
+        padding: 24px;
+        text-align: center;
+      }
+      .mark {
+        width: 64px;
+        height: 64px;
+        border-radius: 20px;
+        display: grid;
+        place-items: center;
+        color: var(--accent);
+        background: color-mix(in srgb, var(--accent) 12%, transparent);
+        border: 1px solid color-mix(in srgb, var(--accent) 26%, transparent);
+        animation: breathe 1.8s ease-in-out infinite;
+      }
+      h1 { margin: 0; font-size: 20px; font-weight: 600; letter-spacing: 0.02em; }
+      .bar {
+        width: 220px;
+        height: 4px;
+        border-radius: 999px;
+        background: var(--panel-3);
+        overflow: hidden;
+      }
+      .bar span {
+        display: block;
+        width: 40%;
+        height: 100%;
+        border-radius: inherit;
+        background: var(--accent);
+        animation: slide 1.2s ease-in-out infinite;
+      }
+      p { margin: 0; color: var(--muted); font: 12px ui-monospace, Consolas, monospace; }
+      .slow { display: none; color: var(--muted); max-width: 46ch; }
+      .slow.show { display: block; }
+      .fail { display: none; color: #ff6b6b; max-width: 52ch; }
+      .fail.show { display: block; }
+      @keyframes breathe { 0%, 100% { opacity: 1; } 50% { opacity: 0.55; } }
+      @keyframes slide { 0% { transform: translateX(-100%); } 100% { transform: translateX(350%); } }
+      @media (prefers-reduced-motion: reduce) {
+        .mark, .bar span { animation: none; }
+      }
+    </style>
+  </head>
+  <body>
+    <main>
+      <span class="mark" aria-hidden="true">
+        <svg width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+          <rect x="4" y="4" width="16" height="7" rx="2"></rect>
+          <rect x="4" y="13" width="16" height="7" rx="2"></rect>
+          <path d="M7 7.5h.01M7 16.5h.01"></path>
+        </svg>
+      </span>
+      <h1>drive-pool</h1>
+      <div class="bar" aria-hidden="true"><span></span></div>
+      <p id="hint">iniciando o servidor local…</p>
+      <p id="slow" class="slow">ainda subindo o servidor local — na primeira vez pode demorar um pouco.</p>
+      <p id="fail" class="fail"></p>
+    </main>
+    <script>
+      (function () {
+        var PORT = 7331;
+        var APP = "http://127.0.0.1:" + PORT + "/";
+        var started = Date.now();
+        var failEl = document.getElementById("fail");
+        var slowEl = document.getElementById("slow");
+        var hintEl = document.getElementById("hint");
+        var lang = (navigator.language || "pt").slice(0, 2);
+        var words = {
+          pt: { hint: "iniciando o servidor local…", slow: "ainda subindo o servidor local — na primeira vez pode demorar um pouco.", fail: "o servidor local não respondeu. veja logs\\daemon.log e tente abrir o drive-pool de novo." },
+          en: { hint: "starting the local server…", slow: "still starting the local server — the first run can take a while.", fail: "the local server did not answer. check logs\\daemon.log and open drive-pool again." },
+          es: { hint: "iniciando el servidor local…", slow: "el servidor local todavía arranca — la primera vez puede tardar.", fail: "el servidor local no respondió. mira logs\\daemon.log y abre drive-pool de nuevo." },
+          fr: { hint: "démarrage du serveur local…", slow: "le serveur local démarre encore — le premier lancement peut être long.", fail: "le serveur local n'a pas répondu. regarde logs\\daemon.log et relance drive-pool." }
+        };
+        var w = words[lang] || words.pt;
+        hintEl.textContent = w.hint;
+        slowEl.textContent = w.slow;
+        document.documentElement.lang = lang;
+
+        function poll() {
+          var elapsed = Date.now() - started;
+          if (elapsed > 60000) {
+            slowEl.classList.remove("show");
+            failEl.textContent = w.fail;
+            failEl.classList.add("show");
+            return;
+          }
+          if (elapsed > 15000) slowEl.classList.add("show");
+          // <script src> instead of fetch: from file:// the daemon is cross-origin,
+          // but a classic script load is always allowed. onload = server answered;
+          // onerror (or the timeout) = nothing listening yet.
+          var s = document.createElement("script");
+          var settled = false;
+          var next = function (up) {
+            if (settled) return;
+            settled = true;
+            s.remove();
+            if (up) location.replace(APP);
+            else setTimeout(poll, 400);
+          };
+          s.src = APP + "ping?ts=" + Date.now();
+          s.onload = function () { next(true); };
+          s.onerror = function () { next(false); };
+          setTimeout(function () { next(false); }, 2500);
+          document.head.appendChild(s);
+        }
+        poll();
+      })();
+    </script>
+  </body>
+</html>
