@@ -509,6 +509,7 @@ export default function App() {
                 <li>{t("connectStep2")}</li>
                 <li>{t("connectStep3")}</li>
               </ol>
+              <p className="connect-local">{t("connectLocalNote")}</p>
               <p className="muted small">{t("connectHelpWhyShort")}</p>
               <div className="row connect-actions">
                 <button className="btn ghost" onClick={() => setConnectUrl(null)}>
