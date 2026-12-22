@@ -885,12 +885,24 @@ function lookup(lang: Lang, key: StringKey): string {
   return extra?.[key] ?? base.en;
 }
 
+// Copy is authored in lowercase; render it in sentence case so labels read as UI, not
+// as stray fragments. Kept lowercase on purpose: the brand, pure syntax examples
+// ("glob *.txt …") and anything that starts with a placeholder ("{n} px",
+// "({n} em curso)") — capitalizing those would misrepresent operators or break {vars}.
+const KEEP_LOWERCASE = /^(drive-pool\b|glob\b|sha256\b|https?:\/\/|@|[^\p{L}]*\{)/iu;
+
+function sentenceCase(s: string): string {
+  if (KEEP_LOWERCASE.test(s)) return s;
+  const m = /^([^\p{L}]*)(\p{L})(.*)$/su.exec(s);
+  return m ? m[1] + m[2].toUpperCase() + m[3] : s;
+}
+
 export function translate(
   lang: Lang,
   key: StringKey,
   vars?: Record<string, string | number>,
 ): string {
-  let s: string = lookup(lang, key);
+  let s: string = sentenceCase(lookup(lang, key));
   if (vars) {
     for (const [k, v] of Object.entries(vars)) s = s.replaceAll(`{${k}}`, String(v));
   }

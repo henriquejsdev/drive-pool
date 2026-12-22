@@ -208,6 +208,9 @@ function openBrowser(url: string): void {
 }
 
 function htmlPage(title: string, ok: boolean): string {
+  // the success page shows the account email: never touch its case. Error messages are
+  // sentences, so uppercase only their first letter.
+  const shownTitle = ok ? title : title.replace(/^(\p{Ll})/u, (c) => c.toUpperCase());
   return `<!doctype html>
 <html lang="pt-BR"><head><meta charset="utf-8"><title>drive-pool</title>
 <style>
@@ -217,8 +220,8 @@ function htmlPage(title: string, ok: boolean): string {
   h1 { font-size:16px; margin:0 0 12px; color:${ok ? "#7ee081" : "#ff6b6b"}; }
   p { margin:6px 0; color:#9aa0ab; }
 </style></head>
-<body><main><h1>${ok ? "conta conectada" : "falhou"}</h1><p>${title}</p>
-<p>pode fechar esta janela e voltar ao terminal.</p></main></body></html>`;
+<body><main><h1>${ok ? "Conta conectada" : "Falhou"}</h1><p>${shownTitle}</p>
+<p>Pode fechar esta janela e voltar ao terminal.</p></main></body></html>`;
 }
 
 function escapeHtml(s: string): string {
@@ -289,8 +292,8 @@ app.get("/auth/callback", async (req, reply) => {
   // the URL carries code/state and the page shows the account email: never cache it
   reply.header("cache-control", "no-store");
   const q = req.query as Record<string, string>;
-  if (q.error) return htmlPage(escapeHtml(`autorização negada: ${q.error}`), false);
-  if (!q.code || !q.state) return htmlPage("callback sem code/state", false);
+  if (q.error) return htmlPage(escapeHtml(`Autorização negada: ${q.error}`), false);
+  if (!q.code || !q.state) return htmlPage("Callback sem code/state", false);
   try {
     const identity = await oauth.completeFlow(q.code, q.state);
     const account = addAccount(db, {
