@@ -121,8 +121,8 @@ const STRINGS = {
   copyReport: { pt: "copiar relatório", en: "copy report" },
   reportCopied: { pt: "relatório copiado", en: "report copied" },
   issuePrivateHint: {
-    pt: "abre o formulário já preenchido com o diagnóstico; se o GitHub mostrar 404, entre numa conta com acesso ou cole o relatório copiado numa issue manual.",
-    en: "opens the pre-filled form with the diagnostics; if GitHub shows 404, sign in with an account that has access or paste the copied report into an issue you open yourself.",
+    pt: "abre o formulário já preenchido com o diagnóstico; se o GitHub não abrir, use o relatório copiado.",
+    en: "opens the pre-filled form with the diagnostics; if GitHub doesn't open it, use the copied report.",
   },
   issueNeedsRepo: {
     pt: "repositório do GitHub não configurado no daemon",
@@ -426,7 +426,7 @@ const ES: Record<StringKey, string> = {
   openIssue: "abrir issue en GitHub",
   copyReport: "copiar informe",
   reportCopied: "informe copiado",
-  issuePrivateHint: "abre el formulario ya rellenado; si GitHub muestra 404, inicia sesión con una cuenta con acceso o pega el informe copiado en un issue que abras tú.",
+  issuePrivateHint: "abre el formulario ya rellenado; si GitHub no lo abre, usa el informe copiado.",
   issueNeedsRepo: "repositorio de GitHub no configurado en el daemon",
   refresh: "actualizar",
   newBtn: "Nuevo",
@@ -652,7 +652,7 @@ const FR: Record<StringKey, string> = {
   openIssue: "ouvrir une issue sur GitHub",
   copyReport: "copier le rapport",
   reportCopied: "rapport copié",
-  issuePrivateHint: "ouvre le formulaire pré-rempli ; si GitHub affiche 404, connecte-toi avec un compte ayant accès ou colle le rapport copié dans une issue que tu ouvres toi-même.",
+  issuePrivateHint: "ouvre le formulaire pré-rempli ; si GitHub ne l'ouvre pas, utilise le rapport copié.",
   issueNeedsRepo: "dépôt GitHub non configuré dans le daemon",
   refresh: "actualiser",
   newBtn: "Nouveau",

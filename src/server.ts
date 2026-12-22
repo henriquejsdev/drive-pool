@@ -4,7 +4,7 @@
 import { spawn } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
 import { existsSync } from "node:fs";
-import { open, rm } from "node:fs/promises";
+import { open, rm, statfs } from "node:fs/promises";
 import { join } from "node:path";
 import type { Readable } from "node:stream";
 import fastifyStatic from "@fastify/static";
@@ -108,7 +108,7 @@ const allowedOrigins = new Set([
 const CSP =
   "default-src 'self'; img-src 'self' data:; media-src 'self'; frame-src 'self'; " +
   "style-src 'self' 'unsafe-inline'; " +
-  "script-src 'self'; connect-src 'self'; font-src 'self'; object-src 'none'; " +
+  "script-src 'self'; script-src-attr 'none'; connect-src 'self'; font-src 'self'; object-src 'none'; " +
   "base-uri 'none'; frame-ancestors 'none'; form-action 'self'";
 
 app.addHook("onRequest", async (req, reply) => {
@@ -128,6 +128,16 @@ app.addHook("onRequest", async (req, reply) => {
     if (typeof site === "string" && site !== "same-origin" && site !== "none") {
       return reply.code(403).send({ error: { message: "origem não permitida" } });
     }
+  }
+});
+
+// fast-querystring turns repeated keys (?path=a&path=b) into arrays; every route expects
+// a single string, so flatten once here instead of crashing with TypeError on .trim()
+app.addHook("preHandler", async (req) => {
+  const query = req.query as Record<string, unknown> | undefined;
+  if (!query) return;
+  for (const [key, value] of Object.entries(query)) {
+    if (Array.isArray(value)) query[key] = value[0];
   }
 });
 
@@ -166,7 +176,13 @@ app.setErrorHandler((err, _req, reply) => {
       status = 401;
       message = "conta precisa reconectar (refresh token inválido ou expirado)";
     } else {
-      app.log.error({ err }, "erro interno");
+      // log fields, never the raw error object: a GaxiosError carries the request config
+      // with its Authorization header, and pino would serialize it into daemon.log
+      const e = err as { name?: unknown; message?: unknown; code?: unknown };
+      app.log.error(
+        { name: e.name, message: e.message, code: e.code },
+        "erro interno",
+      );
       message = "erro interno do daemon (veja o log)";
     }
   }
@@ -180,7 +196,13 @@ function openBrowser(url: string): void {
       : process.platform === "darwin"
         ? ["open", [url]]
         : ["xdg-open", [url]];
-  spawn(cmd, args, { detached: true, stdio: "ignore" }).unref();
+  const child = spawn(cmd, args, { detached: true, stdio: "ignore" });
+  // without a listener, a missing opener (headless Linux without xdg-open) would emit an
+  // unhandled 'error' and take the daemon down when someone clicks connect
+  child.on("error", (err) => {
+    app.log.warn({ message: err.message }, "não consegui abrir o navegador");
+  });
+  child.unref();
 }
 
 function htmlPage(title: string, ok: boolean): string {
@@ -249,6 +271,8 @@ app.post("/accounts/connect", async (req) => {
 
 app.get("/auth/callback", async (req, reply) => {
   reply.type("text/html");
+  // the URL carries code/state and the page shows the account email: never cache it
+  reply.header("cache-control", "no-store");
   const q = req.query as Record<string, string>;
   if (q.error) return htmlPage(escapeHtml(`autorização negada: ${q.error}`), false);
   if (!q.code || !q.state) return htmlPage("callback sem code/state", false);
@@ -404,10 +428,24 @@ app.put("/files", async (req, reply) => {
   try {
     const hash = createHash("sha256");
     let size = 0;
+    // the raw stream parser bypasses Fastify's bodyLimit, so the disk is guarded here:
+    // never write past what is actually free (minus a reserve for the DB, logs and OS)
+    const fsStats = await statfs(cfg.dataDir).catch(() => null);
+    const free = fsStats ? Number(fsStats.bavail) * Number(fsStats.bsize) : null;
+    const cap =
+      free === null ? 5 * 1024 ** 4 : Math.min(5 * 1024 ** 4, Math.max(0, free - 2 * 1024 ** 3));
     const fh = await open(tmp, "w");
     try {
       for await (const chunk of body as unknown as AsyncIterable<Buffer | string>) {
         const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+        if (size + buf.length > cap) {
+          throw new PoolError(
+            507,
+            free === null
+              ? "arquivo maior que o limite do Drive (5 TB)"
+              : "sem espaço em disco para terminar o upload",
+          );
+        }
         hash.update(buf);
         await fh.write(buf);
         size += buf.length;
@@ -639,6 +677,46 @@ async function serveStream<S extends import("node:http").Server>(
     reply.send({ error: { message: "range inválido" } });
     return;
   }
+  const fileName = basenameOf(row.virtual_path) || "arquivo";
+  const inlineMime = opts.inline ? (opts.previewMime ?? "application/octet-stream") : null;
+
+  const baseHeaders = (contentType: string): Record<string, string> => {
+    const headers: Record<string, string> = {
+      "content-type": contentType,
+      "content-disposition": `${opts.inline ? "inline" : "attachment"}; filename*=UTF-8''${rfc5987(fileName)}`,
+      "x-content-type-options": "nosniff",
+      "accept-ranges": "bytes",
+      "cache-control": opts.inline ? "private, max-age=0, must-revalidate" : "no-store",
+      // streamed responses bypass onSend, so the isolation headers are repeated here
+      "cross-origin-resource-policy": "same-origin",
+      "referrer-policy": "no-referrer",
+      "x-frame-options": "SAMEORIGIN",
+      "x-pool-account": account.email.replace(/[^\x20-\x7e]/g, "?"),
+    };
+    // PDF gets no sandbox directive (Chrome's viewer refuses to load under it); every
+    // streamed reply, PDF included, still refuses to be framed by another origin
+    headers["content-security-policy"] =
+      contentType === "application/pdf"
+        ? "frame-ancestors 'self'"
+        : "sandbox; frame-ancestors 'self'";
+    return headers;
+  };
+
+  if (req.method === "HEAD") {
+    // index metadata is enough: a HEAD must not cost a whole Drive GET
+    const headers = baseHeaders(inlineMime ?? row.mime ?? "application/octet-stream");
+    if (range) {
+      headers["content-range"] = `bytes ${range.start}-${range.end}/${size}`;
+      headers["content-length"] = String(range.end - range.start + 1);
+    } else if (size > 0) {
+      headers["content-length"] = String(size);
+    }
+    reply.hijack();
+    reply.raw.writeHead(range ? 206 : 200, headers);
+    reply.raw.end();
+    return;
+  }
+
   const token = await oauth.accessTokenFor(account);
   const dl = await openDownload(
     token,
@@ -646,27 +724,9 @@ async function serveStream<S extends import("node:http").Server>(
     range ? `bytes=${range.start}-${range.end}` : undefined,
   );
   const partial = dl.status === 206;
-  const fileName = basenameOf(row.virtual_path) || "arquivo";
-  const contentType = opts.inline
-    ? (opts.previewMime ?? "application/octet-stream")
-    : (row.mime || dl.mime || "application/octet-stream");
-
-  const headers: Record<string, string> = {
-    "content-type": contentType,
-    "content-disposition": `${opts.inline ? "inline" : "attachment"}; filename*=UTF-8''${rfc5987(fileName)}`,
-    "x-content-type-options": "nosniff",
-    "accept-ranges": "bytes",
-    "cache-control": opts.inline ? "private, max-age=0, must-revalidate" : "no-store",
-    // streamed responses bypass onSend, so the isolation headers are repeated here
-    "cross-origin-resource-policy": "same-origin",
-    "referrer-policy": "no-referrer",
-    "x-pool-account": account.email.replace(/[^\x20-\x7e]/g, "?"),
-  };
-  // PDF gets no sandbox header (Chrome's built-in viewer refuses to load under it);
-  // everything else inline is sandboxed so nothing can script the daemon origin.
-  if (contentType !== "application/pdf") {
-    headers["content-security-policy"] = "sandbox";
-  }
+  const headers = baseHeaders(
+    inlineMime ?? row.mime ?? dl.mime ?? "application/octet-stream",
+  );
 
   let contentLength: number | null = null;
   if (partial) {
@@ -698,7 +758,17 @@ async function serveStream<S extends import("node:http").Server>(
       const { done, value } = await reader.read();
       if (done || clientGone) break;
       if (!reply.raw.write(value)) {
-        await new Promise<void>((resolve) => reply.raw.once("drain", resolve));
+        // race drain against close: an aborted client never emits drain, and awaiting
+        // it forever would leak this handler (and the Drive stream) per disconnect
+        await new Promise<void>((resolve) => {
+          const done = () => {
+            reply.raw.off("drain", done);
+            reply.raw.off("close", done);
+            resolve();
+          };
+          reply.raw.once("drain", done);
+          reply.raw.once("close", done);
+        });
       }
     }
   } catch {
@@ -740,21 +810,40 @@ const thumbCache = new Map<string, { at: number; data: Uint8Array | null; mime: 
 const THUMB_TTL_MS = 60 * 60_000;
 const THUMB_NEG_TTL_MS = 5 * 60_000;
 const THUMB_MAX = 600;
+// entries alone are not enough: 600 full-size images would pin gigabytes in RAM
+const THUMB_MAX_BYTES = 64 * 1024 * 1024;
+const THUMB_MAX_ENTRY = 8 * 1024 * 1024;
+let thumbBytes = 0;
 
 function rememberThumb(key: string, data: Uint8Array | null, mime: string): void {
-  thumbCache.delete(key);
-  if (thumbCache.size >= THUMB_MAX) {
+  const prev = thumbCache.get(key);
+  if (prev) {
+    thumbBytes -= prev.data?.byteLength ?? 0;
+    thumbCache.delete(key);
+  }
+  const bytes = data?.byteLength ?? 0;
+  if (bytes > THUMB_MAX_ENTRY) return; // that is the original file, not a thumbnail
+  while (thumbCache.size >= THUMB_MAX || thumbBytes + bytes > THUMB_MAX_BYTES) {
     const oldest = thumbCache.keys().next().value;
-    if (oldest !== undefined) thumbCache.delete(oldest);
+    if (oldest === undefined) break;
+    thumbBytes -= thumbCache.get(oldest)?.data?.byteLength ?? 0;
+    thumbCache.delete(oldest);
   }
   thumbCache.set(key, { at: Date.now(), data, mime });
+  thumbBytes += bytes;
 }
+
+// only raster images may be served from /files/thumb: an SVG (or anything else
+// active) would render as a document on the daemon origin
+const RASTER_MIME = new Set(["image/png", "image/jpeg", "image/webp", "image/gif", "image/bmp"]);
 
 app.get("/files/thumb", async (req, reply) => {
   const q = req.query as Record<string, string>;
   const virtualPath = normalizePath(q.path ?? "");
   const rawSize = Number(q.size ?? 256);
-  const size = Number.isFinite(rawSize) ? Math.min(1024, Math.max(48, Math.trunc(rawSize))) : 256;
+  const clamped = Number.isFinite(rawSize) ? Math.min(1024, Math.max(48, Math.trunc(rawSize))) : 256;
+  // quantize: six sizes instead of a thousand keep the cache from multiplying work
+  const size = clamped <= 128 ? 128 : clamped <= 256 ? 256 : clamped <= 512 ? 512 : 1024;
   const row = latestFile(db, virtualPath);
   if (!row) throw new PoolError(404, `não existe no pool: ${virtualPath}`);
 
@@ -771,13 +860,14 @@ app.get("/files/thumb", async (req, reply) => {
 
   const account = getAccount(db, row.account_id);
   if (!account) throw new PoolError(410, "conta do arquivo foi removida do pool");
-  let result = null;
+  let result: { data: Uint8Array; mime: string } | null = null;
   try {
     result = await fetchThumbnail(await oauth.accessTokenFor(account), row.drive_file_id, size);
   } catch (err) {
     // a thumbnail is a nicety: a Drive hiccup should show the type icon, not a 500
     req.log.warn({ err }, "thumb falhou");
   }
+  if (result && !RASTER_MIME.has(result.mime)) result = null;
   if (!result) {
     rememberThumb(key, null, "");
     reply.code(404);

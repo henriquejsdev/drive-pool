@@ -201,6 +201,7 @@ async function main(): Promise<void> {
       const virtual = rest[0];
       if (!virtual) fail("uso: get <path-no-pool> [-o destino]");
       const outIdx = rest.indexOf("-o");
+      if (outIdx >= 0 && !rest[outIdx + 1]) fail("uso: get <path-no-pool> [-o destino]");
       const dest = outIdx >= 0 ? resolve(rest[outIdx + 1]) : resolve(basename(virtual));
       const res = await api(`/files/download?path=${encodeURIComponent(virtual)}`);
       if (!res.body) fail("resposta sem corpo");

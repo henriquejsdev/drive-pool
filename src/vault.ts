@@ -25,9 +25,22 @@ export class Vault {
       this.#key = loaded;
     } else {
       const key = randomBytes(KEY_LEN);
-      // wx: never overwrite a key another process created in the race
-      writeFileSync(cfg.keyPath, key, { mode: 0o600, flag: "wx" });
-      this.#key = key;
+      try {
+        // wx: never overwrite a key another process created in the race
+        writeFileSync(cfg.keyPath, key, { mode: 0o600, flag: "wx" });
+        this.#key = key;
+      } catch (err) {
+        if ((err as NodeJS.ErrnoException).code !== "EEXIST") throw err;
+        // lost the race: another daemon wrote the key first, so read theirs
+        const loaded = readFileSync(cfg.keyPath);
+        if (loaded.length !== KEY_LEN) {
+          throw new PoolError(
+            500,
+            `master.key inválida (${loaded.length} bytes, esperado ${KEY_LEN}); restaure o backup ou reconecte as contas`,
+          );
+        }
+        this.#key = loaded;
+      }
     }
   }
 

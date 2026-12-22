@@ -37,24 +37,24 @@ Fronteira de confiança:
 - **Navegador** — páginas de outros sites não devem conseguir ler respostas do daemon
   nem disparar mutações (CSRF/DNS rebinding).
 - **Rede** — o daemon escuta só em loopback (`127.0.0.1`). Não deve ser exposto por
-  proxy reverso, túnel ou `HOST=0.0.0.0` sem autenticação adicional.
+  proxy reverso ou túnel sem autenticação adicional (o bind é sempre `127.0.0.1`).
 
 ## Controles implementados
 
 | superfície | controle |
 |---|---|
-| bind | `127.0.0.1` por padrão (`HOST` para sobrescrever, por sua conta e risco) |
+| bind | `127.0.0.1` fixo (sem variável para expor na rede) |
 | DNS rebinding | guard de `Host` (allowlist `127.0.0.1`, `localhost`, `[::1]` + porta) → `403` |
 | CSRF / origem cruzada | métodos não-GET exigem `Origin` local; `Sec-Fetch-Site` fora de `same-origin`/`none` é rejeitado mesmo sem `Origin` (CLI sem headers segue permitido) |
 | XSS na UI | CSP `default-src 'self'`, sem inline script, `object-src 'none'`, `base-uri 'none'`, `frame-ancestors 'none'` |
 | clickjacking | `X-Frame-Options: DENY` + CSP `frame-ancestors 'none'` |
 | sniffing / vazamento de referrer | `nosniff`, `Referrer-Policy: no-referrer`, COOP/CORP same-origin, Permissions-Policy restritiva |
-| arquivo hospedado malicioso | download sempre `Content-Disposition: attachment` + `Content-Security-Policy: sandbox` |
+| arquivo hospedado malicioso | download sempre `Content-Disposition: attachment`; preview inline só de tipos seguros com `Content-Security-Policy: sandbox` (PDF é a exceção: o viewer do Chrome recusa carregar sob sandbox, então ele leva `frame-ancestors 'self'` e nenhum outro site consegue enquadrá-lo) |
 | erros | handler global: `500` genérico ao cliente, detalhe só no log do daemon |
 | path traversal | `normalizePath` rejeita `..`, bytes de controle, segmento > 255, path > 4096 |
 | injeção em URL da Drive API | ids sempre via `encodeURIComponent` |
 | curingas em busca | `LIKE ... ESCAPE '\'` com `escapeLike` (busca e política `affinity`) |
-| upload | limite de corpo, `mime` sanitizado (sem CR/LF), temporário com sufixo aleatório, nome do usuário nunca vira caminho local |
+| upload | `mime` sanitizado (sem CR/LF), temporário com sufixo aleatório, nome do usuário nunca vira caminho local; o corpo cru é limitado pelo espaço livre em disco (e pelo teto de 5 TB do Drive), não pelo `bodyLimit` do Fastify |
 | condição de corrida no sync | mutex por conta (`#active` Set) |
 | ciclo de pastas no sync | detecção de ciclo em `#resolvePath` |
 | segredo em repouso | AES-256-GCM; chave criada com `wx` e tamanho 32 validado; nonce aleatório por registro |
@@ -81,6 +81,9 @@ Fronteira de confiança:
 ## Fora de escopo conhecido (por design)
 
 - Isolamento contra outro processo do mesmo usuário do SO.
+- Isolamento contra **outro usuário** do SO: o loopback no Windows é por máquina, então a
+  API local não distingue quem conecta. Em máquina compartilhada, mantenha perfis separados
+  e use a própria ACL do perfil para proteger `pool.db`/`master.key`.
 - API local com autenticação própria (não existe; a fronteira é loopback + guards).
 - Conteúdo dos arquivos após sair do pool (política do Google Drive).
 - `--force` em `rm`/`restore`/`purge`: age só no índice e pode divergir do Drive por

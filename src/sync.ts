@@ -307,8 +307,11 @@ export class SyncEngine {
     const seen = new Set<string>([f.id]);
     let parentId = f.parents?.[0];
     let depth = 0;
-    while (parentId && depth++ < 100) {
-      if (seen.has(parentId)) break; // cycle
+    while (parentId) {
+      // a cycle, an unfetchable parent or a path deeper than the cap is a skip, not a
+      // truncated path: returning a wrong path would rename the row away from its folder
+      if (depth++ >= 100) return null;
+      if (seen.has(parentId)) return null;
       seen.add(parentId);
       let parent = cache.get(parentId);
       if (parent === undefined) {
@@ -320,7 +323,7 @@ export class SyncEngine {
         parent = res.ok ? ((await res.json()) as RemoteFile) : null;
         cache.set(parentId, parent);
       }
-      if (!parent) break;
+      if (!parent) return null;
       if (!parent.parents || parent.parents.length === 0) break; // account root
       segments.unshift(cleanSegment(parent.name));
       parentId = parent.parents?.[0];

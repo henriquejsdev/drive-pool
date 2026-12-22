@@ -26,7 +26,7 @@ export function latestFile(db: Db, virtualPath: string): FileRow | undefined {
   return (
     (db
       .prepare(
-        "SELECT * FROM files WHERE virtual_path = ? AND deleted_at IS NULL ORDER BY version DESC LIMIT 1",
+        "SELECT * FROM files WHERE virtual_path = ? AND deleted_at IS NULL ORDER BY version DESC, id DESC LIMIT 1",
       )
       .get(virtualPath) as unknown as FileRow | undefined) ?? undefined
   );
@@ -296,13 +296,13 @@ export function renameFolder(db: Db, from: string, to: string): { files: number 
   const res = db
     .prepare(
       `UPDATE files
-       SET virtual_path = ? || substr(virtual_path, ?), path_locked = 1
+       SET virtual_path = ? || substr(virtual_path, length(?) + 1), path_locked = 1
        WHERE deleted_at IS NULL AND virtual_path LIKE ? ESCAPE '\\'`,
     )
-    .run(to, from.length + 1, `${escapeLike(from)}/%`);
+    .run(to, from, `${escapeLike(from)}/%`);
   db.prepare(
-    "UPDATE folders SET virtual_path = ? || substr(virtual_path, ?) WHERE virtual_path LIKE ? ESCAPE '\\'",
-  ).run(to, from.length + 1, `${escapeLike(from)}/%`);
+    "UPDATE folders SET virtual_path = ? || substr(virtual_path, length(?) + 1) WHERE virtual_path LIKE ? ESCAPE '\\'",
+  ).run(to, from, `${escapeLike(from)}/%`);
   db.prepare("UPDATE folders SET virtual_path = ? WHERE virtual_path = ?").run(to, from);
   // keep the renamed folder itself as an explicit (possibly empty) folder
   createFolder(db, to);

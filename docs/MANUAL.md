@@ -320,7 +320,7 @@ no navegador (ou um DNS rebinding) tente falar com ele. Camadas aplicadas em
 
 | camada | o que faz |
 |---|---|
-| bind em loopback | `HOST` default `127.0.0.1`; não expõe na rede local |
+| bind em loopback | `127.0.0.1` fixo no código; não expõe na rede local |
 | guard de `Host` | requisições com `Host` fora de `127.0.0.1`/`localhost`/`[::1]` (e a porta) recebem `403` — bloqueia DNS rebinding |
 | guard de `Origin`/`Sec-Fetch-Site` | métodos não-GET com origem cruzada recebem `403`; formulários e fetch de outros sites não conseguem disparar mutações |
 | CSP e headers | `Content-Security-Policy` restrita (`default-src 'self'`, sem scripts externos, `frame-ancestors 'none'`), `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: no-referrer`, `Cross-Origin-Opener/Resource-Policy: same-origin`, `Permissions-Policy` sem câmera/mic/localização |
