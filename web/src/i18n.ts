@@ -247,6 +247,7 @@ const STRINGS = {
   allOption: { pt: "Todos", en: "All" },
   noFilesIndexed: { pt: "nenhum arquivo no índice ainda", en: "no files indexed yet" },
   loading: { pt: "carregando…", en: "loading…" },
+  bootHint: { pt: "carregando seu pool…", en: "loading your pool…" },
   rankCol: { pt: "#", en: "#" },
   shareOfLargest: { pt: "peso", en: "share" },
 
@@ -524,6 +525,7 @@ const ES: Record<StringKey, string> = {
   allOption: "Todos",
   noFilesIndexed: "ningún archivo en el índice todavía",
   loading: "cargando…",
+  bootHint: "cargando tu pool…",
   rankCol: "#",
   shareOfLargest: "peso",
   rename: "renombrar / mover",
@@ -759,6 +761,7 @@ const FR: Record<StringKey, string> = {
   allOption: "Tous",
   noFilesIndexed: "aucun fichier dans l'index pour l'instant",
   loading: "chargement…",
+  bootHint: "chargement de ton pool…",
   rankCol: "#",
   shareOfLargest: "poids",
   rename: "renommer / déplacer",

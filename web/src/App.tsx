@@ -53,6 +53,9 @@ export default function App() {
   const [files, setFiles] = useState<FileEntry[]>([]);
   const [folders, setFolders] = useState<string[]>([]);
   const [status, setStatus] = useState<DaemonStatus | null>(null);
+  // splash until the first batch (accounts, files, folders, status) comes back
+  const [booting, setBooting] = useState(true);
+  const [bootProgress, setBootProgress] = useState(0);
   const [queue, setQueue] = useState<QueueItem[]>([]);
   const [cwd, setCwd] = useState<string[]>([]);
   const [search, setSearch] = useState("");
@@ -133,12 +136,29 @@ export default function App() {
   }, [refreshAccounts, refreshFiles, refreshFolders, refreshStatus]);
 
   useEffect(() => {
-    void refreshAccounts();
-    void refreshFiles();
-    void refreshFolders();
-    void refreshStatus();
+    let alive = true;
+    let done = 0;
+    // four requests: the bar tracks how many settled, the splash leaves when all did
+    const step = () => {
+      done += 1;
+      if (alive) setBootProgress(done / 4);
+    };
+    const tasks = [refreshAccounts(), refreshFiles(), refreshFolders(), refreshStatus()].map(
+      (p) => p.finally(step),
+    );
+    void Promise.allSettled(tasks).then(() => {
+      if (alive) setBooting(false);
+    });
+    // never trap the operator on the splash if a request hangs
+    const safety = setTimeout(() => {
+      if (alive) setBooting(false);
+    }, 8_000);
     const timer = setInterval(() => void refreshAccounts(), 60_000);
-    return () => clearInterval(timer);
+    return () => {
+      alive = false;
+      clearTimeout(safety);
+      clearInterval(timer);
+    };
   }, [refreshAccounts, refreshFiles, refreshFolders, refreshStatus]);
 
   const upload = useCallback(
@@ -333,6 +353,18 @@ export default function App() {
   return (
     <LangContext.Provider value={prefs.lang}>
       <div className="app">
+        {booting && (
+          <div className="boot" role="status" aria-live="polite" aria-label={t("bootHint")}>
+            <span className="boot-mark">
+              <Icon name="drive" size={30} />
+            </span>
+            <h1 className="boot-name">drive-pool</h1>
+            <div className="boot-bar">
+              <span style={{ width: `${Math.round(bootProgress * 100)}%` }} />
+            </div>
+            <p className="boot-hint">{t("bootHint")}</p>
+          </div>
+        )}
         <header className="topbar">
           <div className="brand">
             <span className="dot" /> drive-pool
